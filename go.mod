@@ -2,7 +2,7 @@ module github.com/jichao99/peapod
 
 go 1.27.4
 
-replace github.com/egoist/mygo => github.com/JiChao99/mygo v0.10.0-jichao.1
+replace github.com/egoist/mygo => github.com/JiChao99/mygo v0.10.0-jichao.2
 
 require (
 	github.com/egoist/mygo v0.10.0
