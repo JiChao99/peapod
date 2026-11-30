@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,12 +24,16 @@ const countdownGrace = 3 * time.Second
 // pageConfig is one editable row of the setup form: a name and an optional
 // URL. A non-primary page left empty inherits the primary page's URL.
 type pageConfig struct {
-	id         string
-	name       string
-	url        string
-	vars       string // template-mode placeholder assignments
-	injectJS   string // per-view test script run at document start
-	resW, resH float64
+	id                  string
+	name                string
+	url                 string
+	vars                string // template-mode placeholder assignments
+	injectJS            string // per-view test script run at document start
+	networkOffline      bool
+	networkLatencyMs    float64
+	networkDownloadKbps float64
+	networkUploadKbps   float64
+	resW, resH          float64
 }
 
 // pageRecord is one guest page: its web view, ephemeral session, sync status
@@ -42,7 +47,8 @@ type pageRecord struct {
 	view          *mygo.WebView
 	session       *mygo.Session
 	status        string // loading, ready, error, closed, paused
-	syncOn        bool   // guarded by mu; read by the replay path
+	networkError  string
+	syncOn        bool // guarded by mu; read by the replay path
 	isPrimary     bool
 	closed        bool
 	manualNav     bool // suppress follower reconciliation until this explicit load finishes
@@ -95,11 +101,12 @@ type pageState struct {
 	// Syncing/Pending expose the replay queue so the panel can show "syncing"
 	// as soon as an operation is queued, instead of leaving the card "ready"
 	// while the follower waits for an anchor.
-	Syncing  bool                `json:"syncing,omitempty"`
-	Pending  int                 `json:"pending,omitempty"`
-	Error    *syncError          `json:"error"`
-	NavError *navFailure         `json:"navError,omitempty"`
-	Warnings []navigationWarning `json:"warnings,omitempty"`
+	Syncing      bool                `json:"syncing,omitempty"`
+	Pending      int                 `json:"pending,omitempty"`
+	Error        *syncError          `json:"error"`
+	NavError     *navFailure         `json:"navError,omitempty"`
+	NetworkError string              `json:"networkError,omitempty"`
+	Warnings     []navigationWarning `json:"warnings,omitempty"`
 }
 
 // urlDraft keeps runtime URL edits stable while navigation updates the card.
@@ -380,7 +387,41 @@ type resolvedPage struct {
 	name, url  string
 	base       string
 	injectJS   string
+	network    mygo.NetworkConditions
 	resW, resH float64
+}
+
+const (
+	maxNetworkLatencyMs = 60_000
+	maxNetworkKbps      = 1_000_000_000
+)
+
+func makeNetworkConditions(offline bool, latencyMs, downloadKbps, uploadKbps float64) (mygo.NetworkConditions, error) {
+	for _, v := range []float64{latencyMs, downloadKbps, uploadKbps} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return mygo.NetworkConditions{}, fmt.Errorf("network values must be finite and non-negative")
+		}
+	}
+	if latencyMs > maxNetworkLatencyMs || downloadKbps > maxNetworkKbps || uploadKbps > maxNetworkKbps {
+		return mygo.NetworkConditions{}, fmt.Errorf("network values exceed supported limits")
+	}
+	return mygo.NetworkConditions{
+		Offline:            offline,
+		Latency:            time.Duration(latencyMs * float64(time.Millisecond)),
+		DownloadThroughput: networkThroughputBytesPerSecond(downloadKbps),
+		UploadThroughput:   networkThroughputBytesPerSecond(uploadKbps),
+	}, nil
+}
+
+func networkThroughputBytesPerSecond(kbps float64) int64 {
+	if kbps == 0 {
+		return 0
+	}
+	return max(1, int64(math.Round(kbps*125)))
+}
+
+func hasNetworkConditions(c mygo.NetworkConditions) bool {
+	return c.Offline || c.Latency > 0 || c.DownloadThroughput > 0 || c.UploadThroughput > 0
 }
 
 type startRequest struct {
@@ -666,6 +707,10 @@ func (a *app) buildRequest() (startRequest, error) {
 		if len(cfg.injectJS) > maxInjectedJSBytes {
 			return startRequest{}, a.fieldError("inject:"+cfg.id, a.tr("err.injectTooLong", maxInjectedJSBytes))
 		}
+		network, networkErr := makeNetworkConditions(cfg.networkOffline, cfg.networkLatencyMs, cfg.networkDownloadKbps, cfg.networkUploadKbps)
+		if networkErr != nil {
+			return startRequest{}, a.fieldError("network:"+cfg.id, a.tr("err.networkConditions"))
+		}
 		var raw, base string
 		if tmpl == "" {
 			raw = strings.TrimSpace(cfg.url)
@@ -704,7 +749,7 @@ func (a *app) buildRequest() (startRequest, error) {
 			}
 		}
 		pages = append(pages, resolvedPage{
-			name: a.cfgName(cfg, i), url: raw, base: base, injectJS: cfg.injectJS,
+			name: a.cfgName(cfg, i), url: raw, base: base, injectJS: cfg.injectJS, network: network,
 			resW: clampRes(cfg.resW, a.resW), resH: clampRes(cfg.resH, a.resH),
 		})
 	}
@@ -1364,21 +1409,31 @@ func (a *app) createPages(taskID string, req startRequest, lang string) {
 			a.mu.Unlock()
 			continue
 		}
+		networkError := ""
+		if hasNetworkConditions(rp.network) {
+			if err := view.Page().SetNetworkConditions(rp.network); err != nil {
+				networkError = err.Error()
+				if resetErr := view.Page().SetNetworkConditions(mygo.NetworkConditions{}); resetErr != nil {
+					networkError += fmt.Sprintf("; resetting network conditions failed: %v", resetErr)
+				}
+			}
+		}
 		p := &pageRecord{
-			id:          id,
-			name:        rp.name,
-			url:         rp.url,
-			base:        rp.base,
-			resW:        rp.resW,
-			resH:        rp.resH,
-			view:        view,
-			session:     session,
-			status:      "loading",
-			syncOn:      true,
-			isPrimary:   i == 0,
-			diagnostics: req.diagnostics,
-			queue:       newOpQueue(req.syncDelay),
-			navSignal:   make(chan struct{}, 1),
+			id:           id,
+			name:         rp.name,
+			url:          rp.url,
+			base:         rp.base,
+			resW:         rp.resW,
+			resH:         rp.resH,
+			view:         view,
+			session:      session,
+			status:       "loading",
+			networkError: networkError,
+			syncOn:       true,
+			isPrimary:    i == 0,
+			diagnostics:  req.diagnostics,
+			queue:        newOpQueue(req.syncDelay),
+			navSignal:    make(chan struct{}, 1),
 		}
 		a.attachHandlers(p)
 
@@ -1614,7 +1669,7 @@ func (a *app) snapshot() appState {
 		syncing := p.status == "ready" && pending > 0
 		st.Pages = append(st.Pages, pageState{
 			ID: p.id, Name: p.name, URL: p.url, Status: p.status,
-			SyncOn: p.syncOn, IsPrimary: p.isPrimary, Error: p.lastError, NavError: p.navError,
+			SyncOn: p.syncOn, IsPrimary: p.isPrimary, Error: p.lastError, NavError: p.navError, NetworkError: p.networkError,
 			ResW: p.resW, ResH: p.resH, Syncing: syncing, Pending: pending,
 			Warnings: cloneNavigationWarnings(p.navWarnings),
 		})

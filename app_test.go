@@ -118,6 +118,47 @@ func TestBuildRequestInjection(t *testing.T) {
 	}
 }
 
+func TestBuildRequestNetworkConditionsPerPage(t *testing.T) {
+	a := newApp()
+	a.configs[0].url = "https://example.com"
+	a.configs[0].networkOffline = true
+	a.configs[0].networkLatencyMs = 250
+	a.configs[0].networkDownloadKbps = 1600
+	a.configs[1].networkUploadKbps = 800
+	req, err := a.buildRequest()
+	if err != nil {
+		t.Fatalf("buildRequest: %v", err)
+	}
+	if got := req.pages[0].network; !got.Offline || got.Latency != 250*time.Millisecond || got.DownloadThroughput != 200_000 || got.UploadThroughput != 0 {
+		t.Errorf("primary network = %+v", got)
+	}
+	if got := req.pages[1].network; got.Offline || got.Latency != 0 || got.DownloadThroughput != 0 || got.UploadThroughput != 100_000 {
+		t.Errorf("follower network = %+v", got)
+	}
+}
+
+func TestMakeNetworkConditionsPreservesTinyPositiveThroughput(t *testing.T) {
+	conditions, err := makeNetworkConditions(false, 0, 0.001, 0)
+	if err != nil {
+		t.Fatalf("makeNetworkConditions: %v", err)
+	}
+	if conditions.DownloadThroughput != 1 || conditions.UploadThroughput != 0 {
+		t.Fatalf("throughput = %d/%d bytes/s, want 1/0", conditions.DownloadThroughput, conditions.UploadThroughput)
+	}
+}
+
+func TestBuildRequestRejectsInvalidNetworkConditions(t *testing.T) {
+	a := newApp()
+	a.configs[0].url = "https://example.com"
+	a.configs[1].networkLatencyMs = -1
+	if _, err := a.buildRequest(); err == nil || !strings.Contains(err.Error(), "网络条件") {
+		t.Fatalf("buildRequest error = %v, want invalid network conditions", err)
+	}
+	if a.fieldErr["network:"+a.configs[1].id] == "" {
+		t.Fatal("invalid page network field was not marked")
+	}
+}
+
 func TestBuildRequestRejectsBadForm(t *testing.T) {
 	a := newApp()
 	a.configs = a.configs[:1]

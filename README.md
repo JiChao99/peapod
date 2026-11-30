@@ -141,7 +141,7 @@ MCP navigation to localhost, loopback, private, link-local or mDNS addresses is 
 - **Links that open a new window or tab are blocked**, since popups are disabled.
 - **Windows gets the most runtime testing.** macOS and Linux build and pass CI, and macOS publishes a Universal DMG built on a macOS runner. The macOS real-device capability matrix is still pending.
 - **macOS packages are ad-hoc signed and not notarized.** Gatekeeper may block them until Developer ID signing and notarization are configured; see [TODO](docs/TODO.md).
-- **Per-view network throttling is not available yet.** It requires extending MyGo's WebView2 CDP binding on Windows and native request control on macOS/Linux; see [TODO](docs/TODO.md).
+- **Per-page network simulation is supported on Windows with WebView2.** Offline, latency, and bandwidth limits apply to navigations and subresources; macOS/Linux backends currently report unsupported and continue without applying limits. See [TODO](docs/TODO.md).
 
 ## FAQ
 

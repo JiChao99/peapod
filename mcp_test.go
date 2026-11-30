@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -50,6 +51,37 @@ func TestResolveMCPRequestInjection(t *testing.T) {
 	}
 	if req.pages[0].injectJS != "document.body.dataset.qa = 'primary';" || req.pages[1].injectJS != "document.body.dataset.qa = 'follower';" {
 		t.Fatalf("injection not preserved: %+v", req.pages)
+	}
+}
+
+func TestResolveMCPRequestNetworkConditionsPerPage(t *testing.T) {
+	var input startIn
+	if err := json.Unmarshal([]byte(`{"pages":[{"url":"https://example.com","offline":true,"latencyMs":125,"downloadKbps":800,"uploadKbps":400},{"url":"https://example.com/other"}]}`), &input); err != nil {
+		t.Fatalf("decode start input: %v", err)
+	}
+	if len(input.Pages) != 2 || !input.Pages[0].Offline || input.Pages[0].LatencyMs != 125 || input.Pages[0].DownloadKbps != 800 || input.Pages[0].UploadKbps != 400 {
+		t.Fatalf("network fields were not decoded from MCP JSON: %+v", input.Pages)
+	}
+	a := newApp()
+	req, err := a.resolveMCPRequest(startIn{Pages: []mcpPage{
+		{URL: "https://example.com", Offline: true, LatencyMs: 125, DownloadKbps: 800, UploadKbps: 400},
+		{URL: "https://example.com/other"},
+	}})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if got := req.pages[0].network; !got.Offline || got.Latency != 125*time.Millisecond || got.DownloadThroughput != 100_000 || got.UploadThroughput != 50_000 {
+		t.Errorf("primary network = %+v", got)
+	}
+	if got := req.pages[1].network; got.Offline || got.Latency != 0 || got.DownloadThroughput != 0 || got.UploadThroughput != 0 {
+		t.Errorf("follower network = %+v", got)
+	}
+	_, err = a.resolveMCPRequest(startIn{Pages: []mcpPage{
+		{URL: "https://example.com", LatencyMs: maxNetworkLatencyMs + 1},
+		{URL: "https://example.com/other"},
+	}})
+	if err == nil {
+		t.Fatal("out-of-range network latency was accepted")
 	}
 }
 
@@ -196,7 +228,7 @@ func TestMCPStatusTool(t *testing.T) {
 func TestStateJSONContract(t *testing.T) {
 	st := appState{
 		Status: "running", ActiveID: "p1",
-		Pages:  []pageState{{ID: "p1", Name: "Primary", URL: "https://a.com/", Status: "ready", SyncOn: true, IsPrimary: true}},
+		Pages:  []pageState{{ID: "p1", Name: "Primary", URL: "https://a.com/", Status: "ready", SyncOn: true, IsPrimary: true, NetworkError: "unsupported"}},
 		Errors: []syncError{},
 	}
 	raw, err := json.Marshal(st)
@@ -221,10 +253,17 @@ func TestStateJSONContract(t *testing.T) {
 	if err := json.Unmarshal(top["pages"], &pages); err != nil {
 		t.Fatalf("decode pages: %v", err)
 	}
-	for _, k := range []string{"id", "name", "url", "status", "syncOn", "isPrimary", "error"} {
+	for _, k := range []string{"id", "name", "url", "status", "syncOn", "isPrimary", "error", "networkError"} {
 		if _, ok := pages[0][k]; !ok {
 			t.Fatalf("missing page key %q in %s", k, raw)
 		}
+	}
+	var state appState
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatalf("decode app state: %v", err)
+	}
+	if got := state.Pages[0].NetworkError; got != "unsupported" {
+		t.Fatalf("networkError = %q, want unsupported", got)
 	}
 }
 

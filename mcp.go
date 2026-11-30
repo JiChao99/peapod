@@ -155,13 +155,17 @@ func mcpErr(err error) *sdk.CallToolResult {
 }
 
 type mcpPage struct {
-	Name     string  `json:"name,omitempty" jsonschema:"Display name; defaults to Primary / Page N."`
-	URL      string  `json:"url,omitempty" jsonschema:"Full URL in plain mode; ignored in template mode (use vars+path)."`
-	Vars     string  `json:"vars,omitempty" jsonschema:"Template-mode assignments, e.g. host=dev.example.com, lang=en."`
-	Path     string  `json:"path,omitempty" jsonschema:"Template-mode path appended to the rendered base; default /."`
-	InjectJS string  `json:"injectJS,omitempty" jsonschema:"JavaScript run at document start on every document; max 64 KiB. Strict CSP may defer execution to the host evaluator. Use window.peapod.emit(name, payload) to send bounded test events to peapod_diagnostics."`
-	ResW     float64 `json:"resW,omitempty" jsonschema:"Viewport width px, 200-3840."`
-	ResH     float64 `json:"resH,omitempty" jsonschema:"Viewport height px, 200-3840."`
+	Name         string  `json:"name,omitempty" jsonschema:"Display name; defaults to Primary / Page N."`
+	URL          string  `json:"url,omitempty" jsonschema:"Full URL in plain mode; ignored in template mode (use vars+path)."`
+	Vars         string  `json:"vars,omitempty" jsonschema:"Template-mode assignments, e.g. host=dev.example.com, lang=en."`
+	Path         string  `json:"path,omitempty" jsonschema:"Template-mode path appended to the rendered base; default /."`
+	InjectJS     string  `json:"injectJS,omitempty" jsonschema:"JavaScript run at document start on every document; max 64 KiB. Strict CSP may defer execution to the host evaluator. Use window.peapod.emit(name, payload) to send bounded test events to peapod_diagnostics."`
+	Offline      bool    `json:"offline,omitempty" jsonschema:"Simulate offline networking for this page (Windows WebView2 only)."`
+	LatencyMs    float64 `json:"latencyMs,omitempty" jsonschema:"Additional network latency in milliseconds, 0-60000 (Windows WebView2 only)."`
+	DownloadKbps float64 `json:"downloadKbps,omitempty" jsonschema:"Download limit in decimal kilobits per second; 0 means unlimited (Windows WebView2 only)."`
+	UploadKbps   float64 `json:"uploadKbps,omitempty" jsonschema:"Upload limit in decimal kilobits per second; 0 means unlimited (Windows WebView2 only)."`
+	ResW         float64 `json:"resW,omitempty" jsonschema:"Viewport width px, 200-3840."`
+	ResH         float64 `json:"resH,omitempty" jsonschema:"Viewport height px, 200-3840."`
 }
 
 type startIn struct {
@@ -260,7 +264,7 @@ func (a *app) mcpNavigateResultFor(url string) mcpNavigateResult {
 }
 
 func (a *app) registerMCPTools(srv *sdk.Server) {
-	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_status", Description: "Current task status and every page's id, name, url, status, sync flag and last error."},
+	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_status", Description: "Current task status and every page's id, name, url, status, sync flag and last error. networkError reports a requested network condition that the current platform could not apply."},
 		func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, any, error) {
 			return mcpJSON(a.snapshot()), nil, nil
 		})
@@ -408,6 +412,10 @@ func (a *app) resolveMCPRequest(in startIn) (startRequest, error) {
 		if len(p.InjectJS) > maxInjectedJSBytes {
 			return startRequest{}, fmt.Errorf("%s", a.tr("err.injectTooLong", maxInjectedJSBytes))
 		}
+		network, networkErr := makeNetworkConditions(p.Offline, p.LatencyMs, p.DownloadKbps, p.UploadKbps)
+		if networkErr != nil {
+			return startRequest{}, fmt.Errorf("%s", a.tr("err.networkConditions"))
+		}
 		var raw, base string
 		if tmpl == "" {
 			raw = strings.TrimSpace(p.URL)
@@ -446,7 +454,7 @@ func (a *app) resolveMCPRequest(in startIn) (startRequest, error) {
 			}
 		}
 		pages = append(pages, resolvedPage{
-			name: mcpName(p, i), url: raw, base: base, injectJS: p.InjectJS,
+			name: mcpName(p, i), url: raw, base: base, injectJS: p.InjectJS, network: network,
 			resW: clampRes(p.ResW, defW), resH: clampRes(p.ResH, defH),
 		})
 	}

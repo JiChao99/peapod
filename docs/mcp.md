@@ -81,8 +81,8 @@ Because the port/token rotate per launch, either regenerate this config from `mc
 
 | Tool | Arguments | Effect |
 | --- | --- | --- |
-| `peapod_status` | — | Task status plus every page's `id`, `name`, `url`, `status`, `syncOn`, `isPrimary`, `warnings`, last error. |
-| `peapod_start` | `pages[]` (2–10), optional `template`, `shareStorage`, `viewMode`, `userAgent`, `diagnostics`, `record`, `primaryOnly`, `syncDelayMs` | Open pages and start mirroring. Returns `starting` plus navigation `warnings`; poll `peapod_status` until `running` (3 s grace). `diagnostics:true` injects the opt-in collector at document start (see below). `record:true` saves a replayable script, per-step screenshots and popup evidence (see [Recording & replay](#recording--replay)). `primaryOnly:true` blocks manual interaction on followers while leaving host-driven replay intact. `syncDelayMs` paces input/scroll mirroring (see [Sync pace](#sync-pace)). Each page accepts `injectJS` (max 64 KiB) for test scripts; see [JavaScript injection](#javascript-injection). |
+| `peapod_status` | — | Task status plus every page's `id`, `name`, `url`, `status`, `syncOn`, `isPrimary`, `warnings`, last error, and optional `networkError` when requested network simulation could not be applied. |
+| `peapod_start` | `pages[]` (2–10), optional `template`, `shareStorage`, `viewMode`, `userAgent`, `diagnostics`, `record`, `primaryOnly`, `syncDelayMs`; each page can set `offline`, `latencyMs`, `downloadKbps`, `uploadKbps` | Open pages and start mirroring. Returns `starting` plus navigation `warnings`; poll `peapod_status` until `running` (3 s grace). `diagnostics:true` injects the opt-in collector at document start (see below). `record:true` saves a replayable script, per-step screenshots and popup evidence (see [Recording & replay](#recording--replay)). `primaryOnly:true` blocks manual interaction on followers while leaving host-driven replay intact. `syncDelayMs` paces input/scroll mirroring (see [Sync pace](#sync-pace)). Each page accepts `injectJS` (max 64 KiB) for test scripts; see [JavaScript injection](#javascript-injection). |
 | `peapod_stop` | — | Tear down every page and wipe its session data. |
 | `peapod_navigate` | `url`, optional `pageId` (default primary) | Load a URL in the same WebView, preserving that page's session and cookies. Returns local/private-address `warnings` without blocking. A primary move propagates to followers via navigation follow. An explicit follower move is not immediately reconciled back to the primary. A fragment-only (same-document) move keeps the page's current status. |
 | `peapod_reload` | optional `pageId` (default primary) | Reload a page; a running follower re-aligns to the primary's current URL and clears a pause. |
@@ -102,7 +102,7 @@ Keys are lower camelCase, matching `peapod_start` / `peapod_stop`:
   "status": "running",
   "activeId": "p1",
   "pages": [
-    { "id": "p1", "name": "Primary", "url": "http://127.0.0.1:8099/", "status": "ready", "syncOn": true, "isPrimary": true, "error": null,
+    { "id": "p1", "name": "Primary", "url": "http://127.0.0.1:8099/", "status": "ready", "syncOn": true, "isPrimary": true, "error": null, "networkError": "mygo: network conditions unsupported",
       "warnings": [{ "url": "http://127.0.0.1:8099/", "host": "127.0.0.1", "reason": "loopback", "message": "MCP navigation targets a local or private address; access is still allowed." }] },
     { "id": "p2", "name": "Page 2", "url": "https://prod.example.com/", "status": "error", "syncOn": true, "isPrimary": false, "error": null,
       "navError": { "url": "https://prod.example.com/", "code": 13, "name": "NAME_NOT_RESOLVED", "description": "navigation failed (COREWEBVIEW2_WEB_ERROR_STATUS 13)" } }
@@ -205,10 +205,21 @@ The HTML report escapes all page content and references screenshots only inside 
 
 ### `peapod_start` pages
 
-Each page accepts `name`, and either plain-mode `url` or template-mode `vars` + `path`, plus optional `resW` / `resH` (200–3840) and `injectJS` (max 64 KiB; see [JavaScript injection](#javascript-injection)).
+Each page accepts `name`, and either plain-mode `url` or template-mode `vars` + `path`, plus optional `resW` / `resH` (200–3840), `injectJS` (max 64 KiB; see [JavaScript injection](#javascript-injection)), and network controls: `offline`, `latencyMs` (0–60000), `downloadKbps`, and `uploadKbps` (decimal Kbit/s, 0–1,000,000,000; zero means unlimited). Network controls are isolated per page and supported on Windows WebView2; unsupported platforms report `networkError` in `peapod_status` and load normally without simulation.
 
 - **Plain mode** (no `template`): the first page's `url` is required; a later page with an empty `url` inherits it. Query keys with different values across configured URLs are treated as per-page variants during navigation follow.
 - **Template mode** (`template` set, e.g. `https://{host}/{lang}` or `https://{host}/?yplang={lang}`): each page supplies `vars` (`host=dev.example.com, lang=en`) and an optional `path` (default `/`). Path and query variants are supported; navigation follow maps paths and keeps each page's template query values. A page `path` may carry its own query and fragment; its query values are merged over the template's for the initial URL.
+
+```json
+{
+  "pages": [
+    { "url": "https://example.com", "latencyMs": 300, "downloadKbps": 1600, "uploadKbps": 750 },
+    { "url": "https://staging.example.com", "offline": true }
+  ]
+}
+```
+
+Network simulation is applied before the initial navigation and persists across later navigations on that page. It covers navigations and subresources, not just page JavaScript. `peapod_status.pages[].networkError` is present when the backend cannot apply a requested condition; the page still loads with its platform's normal networking.
 
 `diagnostics` (default `false`) is a task-level opt-in: when `true`, the console/network/error collector is injected into every page at document start, so activity from the very first load is captured. Leave it `false` for ordinary mirroring — `peapod_diagnostics` still works and installs the collector on demand the first time you call it (capturing activity from that point on). The native panel exposes the same opt-in as **Acceptance diagnostics** in advanced settings and saves it with setup profiles.
 
@@ -253,7 +264,7 @@ The native panel exposes the same choice as built-in presets (iPhone / iPad / An
 
 ### JavaScript injection
 
-Each `peapod_start.pages[]` entry accepts `injectJS` (maximum 64 KiB). The script is injected at document start on that view only and is also saved in setup profiles. It normally runs before page scripts, so `document.body` may not exist yet; wait for `DOMContentLoaded` before DOM access. If a strict Content Security Policy blocks dynamic compilation, Peapod retries through the host evaluator; execution still occurs in the same page, but may be deferred until after parsing starts.
+Each `peapod_start.pages[]` entry accepts `injectJS` (maximum 64 KiB). The script is injected at document start on that view only and is also saved in setup profiles. Network controls are likewise page-local and persisted with setup profiles; see [page network controls](#peapod_start-pages). It normally runs before page scripts, so `document.body` may not exist yet; wait for `DOMContentLoaded` before DOM access. If a strict Content Security Policy blocks dynamic compilation, Peapod retries through the host evaluator; execution still occurs in the same page, but may be deferred until after parsing starts.
 
 ```json
 {
