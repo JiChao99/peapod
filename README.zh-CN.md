@@ -27,7 +27,7 @@
   <img src="docs/images/mcp-ready-panel.png" alt="Peapod 在移动端模式下同屏对比同一站点的四个语言变体，面板显示每页同步开关与实时录制徽标">
 </p>
 
-Peapod v0.15.0 在一个窗口里同时打开 2–10 个页面。你在**主页面**上点击、输入、滚动、提交，其余页面会按相同顺序实时回放这些操作。把各个页面指向不同的语言、域名或环境，一条流程就能在所有变体上同时走一遍，并留下截图和可回放的脚本。
+Peapod v0.16.0 在一个窗口里同时打开 2–10 个页面。你在**主页面**上点击、输入、滚动、提交，其余页面会按相同顺序实时回放这些操作。把各个页面指向不同的语言、域名或环境，一条流程就能在所有变体上同时走一遍，并留下截图和可回放的脚本。Windows 还支持为每页独立模拟离线、延迟和带宽限制。
 
 这是一款基于 [MyGo](https://github.com/egoist/mygo) 的原生 Go 应用，界面采用 [Lobe MyGo](https://github.com/lobehub/lobe-mygo) 组件（Lobe UI 设计语言的原生 Go 实现）：单个二进制，直接使用系统 webview，不内置浏览器。
 
@@ -141,7 +141,7 @@ MCP 导航到 localhost、回环、私网、链路本地或 mDNS 地址时，默
 - **打开新窗口或新标签页的链接会被拦截**，因为弹窗已被禁用。
 - **Windows 运行测试最充分**：macOS 与 Linux 均可构建并通过 CI，macOS 还会在 macOS Runner 上构建并发布 Universal DMG；macOS 真机能力矩阵仍待补充。
 - **macOS 安装包使用 ad-hoc 签名且尚未公证**：在配置 Developer ID 签名与公证前，Gatekeeper 可能拦截安装，详见 [TODO](docs/TODO.md)。
-- **暂不支持每视图弱网模拟**：Windows 需扩展 MyGo 的 WebView2 CDP 绑定，macOS/Linux 需原生请求控制，详见 [TODO](docs/TODO.md)。
+- **Windows WebView2 支持逐页网络模拟**：可设置离线、延迟和带宽限制，并作用于导航及子资源；macOS/Linux 当前后端会提示不支持并按正常网络继续加载，详见 [TODO](docs/TODO.md)。
 
 ## 常见问题
 

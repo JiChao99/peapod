@@ -884,6 +884,25 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 			})
 		})
 		ui.Column(c).Gap(4).AlignItems(ui.Stretch).Children(func() {
+			ui.Text(c, a.tr("ui.network")).FontSize(12).TextColor(tk.TextTertiary)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("ui.network.offline")).FontSize(13).TextColor(tk.TextSecondary)
+				choice.Switch(c, &cfg.networkOffline, choice.SwitchProps{Size: theme.Small})
+				ui.Row(c).Grow(1)
+			})
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+					field.InputNumber(c, &cfg.networkLatencyMs, field.InputNumberProps{Min: 0, Max: maxNetworkLatencyMs, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.latency"))
+				})
+				ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+					field.InputNumber(c, &cfg.networkDownloadKbps, field.InputNumberProps{Min: 0, Max: maxNetworkKbps, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.download"))
+				})
+				ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+					field.InputNumber(c, &cfg.networkUploadKbps, field.InputNumberProps{Min: 0, Max: maxNetworkKbps, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.upload"))
+				})
+			})
+			ui.Text(c, a.tr("ui.network.hint")).FontSize(11).TextColor(tk.TextTertiary).Wrap()
+			a.fieldErrorText(c, tk, "network:"+cfg.id)
 			ui.Text(c, a.tr("ui.inject.js")).FontSize(12).TextColor(tk.TextTertiary)
 			field.TextArea(c, &cfg.injectJS, field.TextAreaProps{
 				Placeholder: a.tr("ui.inject.js.placeholder"),
@@ -896,7 +915,7 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 		})
 	})
 	if a.scrollErrField != "" && a.scrollErrField != a.lastScrolledErr &&
-		(a.scrollErrField == "page:"+cfg.id || a.scrollErrField == "vars:"+cfg.id || a.scrollErrField == "inject:"+cfg.id) {
+		(a.scrollErrField == "page:"+cfg.id || a.scrollErrField == "vars:"+cfg.id || a.scrollErrField == "inject:"+cfg.id || a.scrollErrField == "network:"+cfg.id) {
 		row.ScrollIntoView()
 		a.lastScrolledErr = a.scrollErrField
 	}
@@ -1070,6 +1089,9 @@ func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, 
 		}
 		if ps.NavError != nil {
 			ui.Text(c, navErrorReason(ps.NavError.Name, a.currentLang())).FontSize(12).TextColor(tk.Error).Wrap()
+		}
+		if ps.NetworkError != "" {
+			ui.Text(c, a.tr("ui.network.error", ps.NetworkError)).FontSize(12).TextColor(tk.Warning).Wrap()
 		}
 	})
 }

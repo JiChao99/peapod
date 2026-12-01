@@ -1,6 +1,6 @@
 # TODO
 
-- [ ] **每视图网络模拟**：MyGo v0.10.0 没有公开的逐 WebView 弱网 API。Windows 可在 MyGo 内部通过 WebView2 CDP `Network.emulateNetworkConditions` 扩展离线、延迟和上下行限速；macOS/Linux 还需要各自的原生代理或请求拦截。当前版本不提供 JS fetch/XHR 假限速，避免漏掉导航、子资源、Worker 和 WebSocket。
+- [ ] **macOS/Linux 逐页网络模拟**：Windows WebView2 已通过 MyGo personal backport 支持离线、延迟和上下行限速，覆盖导航与子资源。macOS/Linux 后端仍返回 unsupported；需要各平台原生代理或请求拦截后再开放，不能用 JS fetch/XHR 假限速替代，以免漏掉导航、子资源、Worker 和 WebSocket。
 - [ ] **Windows Authenticode 签名**：本机和 GitHub 仓库均没有可用证书。`.github/workflows/release.yml` 已预留 `WINDOWS_CERTIFICATE_BASE64` 与 `WINDOWS_CERTIFICATE_PASSWORD` 签名入口；配置有效证书后自动签名，当前 Release 仍为未签名包。
 - [ ] **更新包签名验证**：当前直接更新通过 HTTPS、允许域名和同源 `SHA256SUMS` 校验完整性，但发布账号被控时攻击者可同时替换安装包与清单。需要为清单增加公钥签名，并在 Windows 安装前验证 Authenticode；在签名密钥和证书配置完成前，不能宣称更新链已验证发布者身份。
 - [ ] **macOS 应用内更新**：Universal DMG 已纳入 Release，但应用内更新仍打开发布页；待 Developer ID 签名、公证与真机更新验证完成后再实现直接安装。

@@ -15,12 +15,16 @@ import (
 
 // profilePage is one setup row as stored on disk.
 type profilePage struct {
-	Name     string  `json:"name"`
-	URL      string  `json:"url"`
-	Vars     string  `json:"vars"`
-	InjectJS string  `json:"injectJS,omitempty"`
-	ResW     float64 `json:"resW"`
-	ResH     float64 `json:"resH"`
+	Name                string  `json:"name"`
+	URL                 string  `json:"url"`
+	Vars                string  `json:"vars"`
+	InjectJS            string  `json:"injectJS,omitempty"`
+	NetworkOffline      bool    `json:"networkOffline,omitempty"`
+	NetworkLatencyMs    float64 `json:"networkLatencyMs,omitempty"`
+	NetworkDownloadKbps float64 `json:"networkDownloadKbps,omitempty"`
+	NetworkUploadKbps   float64 `json:"networkUploadKbps,omitempty"`
+	ResW                float64 `json:"resW"`
+	ResH                float64 `json:"resH"`
 }
 
 // profileData mirrors the raw setup-form fields (not the resolved start
@@ -94,6 +98,8 @@ func (a *app) currentProfile() profileData {
 	for _, cfg := range a.configs {
 		pages = append(pages, profilePage{
 			Name: cfg.name, URL: cfg.url, Vars: cfg.vars, InjectJS: cfg.injectJS,
+			NetworkOffline: cfg.networkOffline, NetworkLatencyMs: cfg.networkLatencyMs,
+			NetworkDownloadKbps: cfg.networkDownloadKbps, NetworkUploadKbps: cfg.networkUploadKbps,
 			ResW: cfg.resW, ResH: cfg.resH,
 		})
 	}
@@ -135,10 +141,15 @@ func (a *app) applyProfile(p profileData) error {
 		if len(pg.InjectJS) > maxInjectedJSBytes {
 			return fmt.Errorf("%s", a.tr("err.injectTooLong", maxInjectedJSBytes))
 		}
+		if _, err := makeNetworkConditions(pg.NetworkOffline, pg.NetworkLatencyMs, pg.NetworkDownloadKbps, pg.NetworkUploadKbps); err != nil {
+			return fmt.Errorf("%s", a.tr("err.networkConditions"))
+		}
 		a.configSeq++
 		configs = append(configs, &pageConfig{
 			id:   fmt.Sprintf("c%d", a.configSeq),
 			name: pg.Name, url: pg.URL, vars: pg.Vars, injectJS: pg.InjectJS,
+			networkOffline: pg.NetworkOffline, networkLatencyMs: pg.NetworkLatencyMs,
+			networkDownloadKbps: pg.NetworkDownloadKbps, networkUploadKbps: pg.NetworkUploadKbps,
 			resW: clampRes(pg.ResW, a.resW), resH: clampRes(pg.ResH, a.resH),
 		})
 	}
