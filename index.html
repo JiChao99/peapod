@@ -83,7 +83,7 @@
         <div class="hero-orb orb-two"></div>
         <div class="container hero-grid">
           <div class="hero-copy reveal">
-            <div class="eyebrow"><span class="status-dot"></span><span data-i18n="hero.badge">v0.15.0 · Open-source desktop app</span></div>
+            <div class="eyebrow"><span class="status-dot"></span><span data-i18n="hero.badge">v0.16.0 · Open-source desktop app</span></div>
             <h1><span data-i18n="hero.title1">Repeat less. </span><span class="accent-text" data-i18n="hero.title2">Know more.</span></h1>
             <p class="hero-description" data-i18n="hero.description">Run one flow across languages, environments, and devices — side by side, in sync, with evidence at every step.</p>
             <div class="hero-actions">
@@ -180,6 +180,11 @@
               <div class="canvas-layout" aria-hidden="true"><i></i><i></i><i></i><span>canvas.png</span></div>
             </article>
             <article class="feature-card reveal">
+              <div class="feature-icon"><svg class="icon"><use href="#i-zap"/></svg></div>
+              <h3 data-i18n="features.networkTitle">Per-page network simulation</h3>
+              <p data-i18n="features.networkBody">On Windows WebView2, simulate offline, latency, and bandwidth independently for each page. Other platforms continue with normal networking.</p>
+            </article>
+            <article class="feature-card reveal">
               <div class="feature-icon"><svg class="icon"><use href="#i-camera"/></svg></div>
               <h3 data-i18n="features.captureTitle">Screenshots at configured resolution</h3>
               <p data-i18n="features.captureBody">Batch capture renders every running page at its configured pixel size, even when it is off screen. The scaled preview never limits the output.</p>
@@ -269,7 +274,7 @@
         <div class="container">
           <div class="install-panel reveal">
             <div class="install-copy">
-              <span class="section-kicker" data-i18n="install.kicker">v0.15.0 · Install or build from source</span>
+              <span class="section-kicker" data-i18n="install.kicker">v0.16.0 · Install or build from source</span>
               <h2 data-i18n="install.title">One download.<br>A better QA loop.</h2>
               <p data-i18n="install.description">Prebuilt Windows installer, macOS Universal DMG and Linux packages are available on GitHub Releases, or build from source with no extra browser to install. Source builds need Go 1.27.4+ and your system WebView.</p>
               <a class="text-link install-release-link" href="https://github.com/jichao99/peapod/releases" target="_blank" rel="noreferrer"><span data-i18n="install.releases">Download from GitHub Releases</span><svg class="icon small"><use href="#i-arrow-up-right"/></svg></a>
@@ -289,8 +294,12 @@
 
           <div class="release-panel reveal">
             <div class="release-intro">
-              <span class="release-label" data-i18n="release.kicker">New in v0.15.0</span>
-              <h3 data-i18n="release.title">Local QA.<br>Visible warnings.</h3>
+              <span class="release-label" data-i18n="release.kicker">New in v0.16.0</span>
+              <h3 data-i18n="release.title">Network conditions.<br>Per page.</h3>
+            </div>
+            <div class="release-item">
+              <svg class="icon"><use href="#i-zap"/></svg>
+              <div><strong data-i18n="release.networkTitle">Simulate network conditions per page</strong><p data-i18n="release.networkBody">Set offline, latency, and bandwidth conditions independently for each WebView2 page.</p></div>
             </div>
             <div class="release-item">
               <svg class="icon"><use href="#i-shield"/></svg>
@@ -317,7 +326,7 @@
             <details><summary><span data-i18n="faq.q3">How do update checks work?</span><svg class="icon"><use href="#i-arrow-right"/></svg></summary><p data-i18n="faq.a3">Checks are manual by default. On Windows/Linux, Download and install fetches the matching package, verifies SHA256, installs, and restarts Peapod. A failed Windows restart keeps a recovery record for validated cleanup on the next launch, without automatic rollback. macOS opens the release page, where the Universal DMG is available.</p></details>
             <details><summary><span data-i18n="faq.q4">Can it reproduce Safari-specific bugs?</span><svg class="icon"><use href="#i-arrow-right"/></svg></summary><p data-i18n="faq.a4">User-Agent presets only change the UA string. Pages still render in your platform WebView, so engine-specific Safari bugs cannot be reproduced this way.</p></details>
             <details><summary><span data-i18n="faq.q5">Which platforms are supported?</span><svg class="icon"><use href="#i-arrow-right"/></svg></summary><p data-i18n="faq.a5">Windows, macOS, and Linux via WebView2, WKWebView, and WebKitGTK respectively. All three build and pass CI; macOS publishes a Universal DMG, while Windows remains the most thoroughly runtime-tested platform.</p></details>
-            <details><summary><span data-i18n="faq.q6">Can I simulate a slow network?</span><svg class="icon"><use href="#i-arrow-right"/></svg></summary><p data-i18n="faq.a6">Not yet. Per-view offline, latency, and throughput control requires extending the WebView backend; see the project TODO.</p></details>
+            <details><summary><span data-i18n="faq.q6">Can I simulate a slow network?</span><svg class="icon"><use href="#i-arrow-right"/></svg></summary><p data-i18n="faq.a6">Yes, on Windows WebView2: each page can have independent offline, latency, and bandwidth settings. macOS and Linux currently use normal networking.</p></details>
           </div>
         </div>
       </section>
