@@ -137,6 +137,7 @@ func TestEnqueueOpMarksNavPending(t *testing.T) {
 
 func TestBuildRequestSetsBases(t *testing.T) {
 	a := newApp()
+	a.addPage()
 	a.configs[0].url = "https://a.com/start"
 	a.configs[1].url = "http://b.com:8080/start"
 	req, err := a.buildRequest()
@@ -260,6 +261,7 @@ func TestInferPlainBases(t *testing.T) {
 
 func TestBuildRequestPreservesPathVariants(t *testing.T) {
 	a := newApp()
+	a.addPage()
 	a.configs[0].url = "https://x.com/en-us/docs"
 	a.configs[1].url = "https://x.com/zh-cn/docs"
 	a.configs[2].url = "https://x.com/ja-jp/docs"

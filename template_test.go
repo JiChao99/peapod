@@ -43,6 +43,7 @@ func TestRenderTemplate(t *testing.T) {
 func TestBuildRequestTemplateMode(t *testing.T) {
 	a := newApp()
 	a.template = "https://{host}/{lang}"
+	a.addPage()
 	a.configs[0].vars = "host=a.com, lang=en"
 	a.configs[1].vars = "host=b.com, lang=de"
 	a.configs[2].vars = "host=c.com, lang=en"

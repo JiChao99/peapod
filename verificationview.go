@@ -90,8 +90,12 @@ func (a *app) renderVerificationOverlay(c *ui.Context, tk *theme.Tokens, st appS
 }
 
 func (a *app) renderVerification(c *ui.Context, tk *theme.Tokens, st appState) {
+	needsDiagnostics := st.Status == "running" && verificationHasConsoleCheck(a.verifyView.checks) && !a.activePagesHaveDiagnostics()
 	ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
 		ui.Text(c, a.tr("ui.verify.hint")).FontSize(13).TextColor(tk.TextSecondary).Wrap()
+		if needsDiagnostics {
+			ui.Text(c, a.tr("err.verifyDiagnostics")).FontSize(12).TextColor(tk.Warning).Wrap()
+		}
 	})
 	if st.VerifyBusy {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(12).Radius(tk.BorderRadiusLG).
@@ -128,7 +132,7 @@ func (a *app) renderVerification(c *ui.Context, tk *theme.Tokens, st appState) {
 			}
 			ui.Row(c).Grow(1)
 			if action.Button(c, a.tr("ui.verify.run"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).
-				Disabled(st.Status != "running").Clicked() {
+				Disabled(st.Status != "running" || needsDiagnostics).Clicked() {
 				a.startVerification()
 			}
 		})
@@ -181,6 +185,7 @@ func (a *app) renderVerificationCheck(c *ui.Context, tk *theme.Tokens, index int
 			}, len(a.verifyView.checks) <= 1)
 		})
 		if check.Kind == "text" || check.Kind == "dom" {
+			ui.Text(ck, a.tr("ui.verify.selector")).FontSize(12).TextColor(tk.TextSecondary)
 			field.Input(ck, &check.Selector, field.InputProps{
 				Placeholder: a.tr("ui.verify.selector.placeholder"),
 				Variant:     field.InputFilled,
@@ -188,6 +193,7 @@ func (a *app) renderVerificationCheck(c *ui.Context, tk *theme.Tokens, index int
 			}).AlignSelf(ui.Stretch)
 		}
 		if check.Kind != "console" && check.Kind != "dom" {
+			ui.Text(ck, a.tr("ui.verify.value")).FontSize(12).TextColor(tk.TextSecondary)
 			field.Input(ck, &check.Value, field.InputProps{
 				Placeholder: a.tr("ui.verify.value.placeholder"),
 				Variant:     field.InputFilled,

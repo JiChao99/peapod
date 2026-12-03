@@ -122,6 +122,28 @@ func capturePreload(pageID string) string {
   // listener (scroll is registered on each). Remember handled events so one
   // user scroll is captured — and mirrored — exactly once.
   const seenEvents = new WeakSet();
+
+  // A click on a form's submit control fires BOTH a click (on the button) and a
+  // submit (on the form). Capturing both replays the form twice: the follower
+  // submits its own page, then the queued submit lands on the document that
+  // navigation already opened and submits THAT form — a follower silently ends
+  // up one page ahead of the primary. Keep only the click for the form it
+  // submits; Enter-key submits (no click) still replay.
+  let lastSubmitterClick = null;
+  const submitterOf = (el) => {
+    if (!el || typeof el.closest !== 'function') return null;
+    const btn = el.closest('button, input[type="submit"], input[type="image"]');
+    if (!btn) return null;
+    // <button> defaults to type=submit; explicit button/reset must not arm the
+    // window, or clicking "clear" 1.5s before an Enter-submit would drop it.
+    if (String(btn.tagName).toLowerCase() === 'button') {
+      const type = String(btn.type || 'submit').toLowerCase();
+      if (type !== 'submit') return null;
+    }
+    const form = btn.form || btn.closest('form');
+    return form ? { el: btn, form } : null;
+  };
+
   const capture = (event) => {
     if (seenEvents.has(event)) return;
     seenEvents.add(event);
@@ -131,6 +153,24 @@ func capturePreload(pageID string) string {
     // isTrusted even though the scroll was programmatic. Suppress captures
     // until that event has landed, or the replay echoes back as a guest op.
     if (event.type === 'scroll' && window.__syncReplayScrollUntil && Date.now() < window.__syncReplayScrollUntil) return;
+    if (event.type === 'click') {
+      if (event.isTrusted) {
+        const submitter = submitterOf(event.target);
+        if (submitter) lastSubmitterClick = { el: submitter.el, form: submitter.form, at: Date.now() };
+      }
+    } else if (event.type === 'submit') {
+      const clicked = lastSubmitterClick;
+      lastSubmitterClick = null;
+      // Only drop the submit when it is the same form as the clicked control,
+      // within the window, and caused by that control (or by implicit
+      // submission of that form, where submitter is null).
+      if (clicked && Date.now() - clicked.at < 1500 && event.target === clicked.form) {
+        const submitter = event.submitter || null;
+        if (!submitter || submitter === clicked.el || (submitter.contains && submitter.contains(clicked.el)) || (clicked.el.contains && clicked.el.contains(submitter))) {
+          return;
+        }
+      }
+    }
     const operation = captureOperation(event);
     if (operation && window.mygo && typeof window.mygo.call === 'function') {
       window.mygo.call('Sync.Capture', { pageId: PAGE_ID, operation }).catch(() => {});

@@ -419,3 +419,25 @@ func TestMCPStatusNavErrorContract(t *testing.T) {
 		t.Fatalf("navError contract broken: %+v", ne)
 	}
 }
+
+// TestSameFollowURLNormalized covers the trailing-slash tolerance used for the
+// divergence badge: /zh and /zh/ are the same step, and a site's own 301 slash
+// normalization must not read as "已偏离".
+func TestSameFollowURLNormalized(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://x.com/zh", "https://x.com/zh/", true},
+		{"https://x.com/zh/", "https://x.com/zh", true},
+		{"https://x.com/zh", "https://x.com/en", false},
+		{"https://x.com/zh?a=1", "https://x.com/zh/?a=1", true},
+		{"https://x.com/zh?a=1", "https://x.com/zh?a=2", false},
+		{"https://x.com/", "https://x.com", true},
+	}
+	for _, c := range cases {
+		if got := sameFollowURLNormalized(c.a, c.b); got != c.want {
+			t.Errorf("sameFollowURLNormalized(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}

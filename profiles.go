@@ -23,6 +23,7 @@ type profilePage struct {
 	NetworkLatencyMs    float64 `json:"networkLatencyMs,omitempty"`
 	NetworkDownloadKbps float64 `json:"networkDownloadKbps,omitempty"`
 	NetworkUploadKbps   float64 `json:"networkUploadKbps,omitempty"`
+	NetworkPreset       string  `json:"networkPreset,omitempty"`
 	ResW                float64 `json:"resW"`
 	ResH                float64 `json:"resH"`
 }
@@ -99,7 +100,7 @@ func (a *app) currentProfile() profileData {
 		pages = append(pages, profilePage{
 			Name: cfg.name, URL: cfg.url, Vars: cfg.vars, InjectJS: cfg.injectJS,
 			NetworkOffline: cfg.networkOffline, NetworkLatencyMs: cfg.networkLatencyMs,
-			NetworkDownloadKbps: cfg.networkDownloadKbps, NetworkUploadKbps: cfg.networkUploadKbps,
+			NetworkDownloadKbps: cfg.networkDownloadKbps, NetworkUploadKbps: cfg.networkUploadKbps, NetworkPreset: cfg.networkPreset,
 			ResW: cfg.resW, ResH: cfg.resH,
 		})
 	}
@@ -150,11 +151,25 @@ func (a *app) applyProfile(p profileData) error {
 			name: pg.Name, url: pg.URL, vars: pg.Vars, injectJS: pg.InjectJS,
 			networkOffline: pg.NetworkOffline, networkLatencyMs: pg.NetworkLatencyMs,
 			networkDownloadKbps: pg.NetworkDownloadKbps, networkUploadKbps: pg.NetworkUploadKbps,
-			resW: clampRes(pg.ResW, a.resW), resH: clampRes(pg.ResH, a.resH),
+			networkPreset: pg.NetworkPreset,
+			resW:          clampRes(pg.ResW, a.resW), resH: clampRes(pg.ResH, a.resH),
 		})
 	}
 	a.configs = configs
 	a.template = p.Template
+	a.professionalMode = p.Template != "" || viewMode != "desktop" || p.UAPreset != "" && p.UAPreset != uaDefault || p.UACustom != "" || p.ShareStorage || p.PrimaryOnly || p.Record || p.Diagnostics || p.SyncDelay != "" && p.SyncDelay != "100"
+	// Per-page resolutions only exist in professional mode; a profile whose pages
+	// differ from the mode's preset needs that mode back, or the fields stay
+	// hidden while their values still apply.
+	presetW, presetH := 1280.0, 800.0
+	if r, ok := a.resByMode[viewMode]; ok {
+		presetW, presetH = r[0], r[1]
+	}
+	for _, pg := range p.Pages {
+		a.professionalMode = a.professionalMode || strings.TrimSpace(pg.InjectJS) != "" || pg.NetworkOffline || pg.NetworkLatencyMs != 0 || pg.NetworkDownloadKbps != 0 || pg.NetworkUploadKbps != 0 ||
+			pg.NetworkPreset == networkPresetCustom ||
+			(pg.ResW != 0 && (pg.ResW != presetW || pg.ResH != presetH))
+	}
 	// lastViewMode = viewMode suppresses the mode-change reseed in the panel,
 	// so the profile's per-page resolutions survive.
 	a.viewMode, a.lastViewMode = viewMode, viewMode

@@ -58,7 +58,7 @@ func TestBulkAddURLsSameHostVariants(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("added %d, want 3", n)
 	}
-	want := []string{"example.com/en", "example.com/zh", "example.com/en-2"}
+	want := []string{"en", "zh", "en-2"} // leading locale segments are the page name
 	for i, name := range want {
 		if got := a.configs[i+1].name; got != name {
 			t.Errorf("page %d name = %q, want %q", i+1, got, name)
@@ -78,7 +78,7 @@ func TestBulkAddURLsAllOrNothing(t *testing.T) {
 		t.Errorf("configs mutated on failure: %d, want %d", len(a.configs), before)
 	}
 
-	if _, err := a.bulkAddURLs(strings.Repeat("https://ok.example.com\n", 8)); err == nil {
+	if _, err := a.bulkAddURLs(strings.Repeat("https://ok.example.com\n", 9)); err == nil {
 		t.Fatal("want error beyond the ten-page cap")
 	}
 	if len(a.configs) != before {
@@ -100,6 +100,7 @@ func TestBulkAddURLsAllOrNothing(t *testing.T) {
 
 func TestDuplicatePage(t *testing.T) {
 	a := newApp()
+	a.addPage()
 	src := a.configs[1]
 	src.name = "Staging"
 	src.url = "https://staging.example.com"
@@ -145,12 +146,12 @@ func TestDuplicatePageEmptyNameAndCap(t *testing.T) {
 
 func TestBulkAddURLsCapBoundary(t *testing.T) {
 	a := newApp()
-	n, err := a.bulkAddURLs(strings.Repeat("https://ok.example.com\n", 7))
+	n, err := a.bulkAddURLs(strings.Repeat("https://ok.example.com\n", 8))
 	if err != nil {
 		t.Fatalf("3+7 must fit the cap: %v", err)
 	}
-	if n != 7 || len(a.configs) != 10 {
-		t.Errorf("added %d, configs %d, want 7 and 10", n, len(a.configs))
+	if n != 8 || len(a.configs) != 10 {
+		t.Errorf("added %d, configs %d, want 8 and 10", n, len(a.configs))
 	}
 }
 
@@ -166,6 +167,7 @@ func TestDuplicatePageEnglishSuffix(t *testing.T) {
 
 func TestDuplicatePagePositions(t *testing.T) {
 	a := newApp()
+	a.addPage()
 	primary, last := a.configs[0], a.configs[2]
 	a.duplicatePage(primary.id)
 	if len(a.configs) != 4 || a.configs[0] != primary || a.configs[1].url != primary.url {

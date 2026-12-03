@@ -234,14 +234,20 @@ func (a *app) runVerification(ctx context.Context, req verificationRequest) (*ve
 	taskID := a.taskID
 	taskCancel := a.cancel
 	pages := make([]*pageRecord, 0, len(a.order))
+	diagnosticsAvailable := true
 	for _, id := range a.order {
 		if p := a.pages[id]; p != nil && !p.closed {
 			pages = append(pages, p)
+			diagnosticsAvailable = diagnosticsAvailable && p.diagnostics
 		}
 	}
 	if len(pages) == 0 {
 		a.mu.Unlock()
 		return nil, fmt.Errorf("%s", a.tr("err.verifyNotRunning"))
+	}
+	if verificationHasConsoleCheck(checks) && !diagnosticsAvailable {
+		a.mu.Unlock()
+		return nil, fmt.Errorf("%s", a.tr("err.verifyDiagnostics"))
 	}
 	a.verificationBusy = true
 	a.mu.Unlock()
@@ -492,6 +498,23 @@ func verificationHasConsoleCheck(checks []verificationCheck) bool {
 		}
 	}
 	return false
+}
+
+func (a *app) activePagesHaveDiagnostics() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found := false
+	for _, id := range a.order {
+		p := a.pages[id]
+		if p == nil || p.closed {
+			continue
+		}
+		found = true
+		if !p.diagnostics {
+			return false
+		}
+	}
+	return found
 }
 
 func verificationResultsPass(results []verificationCheckResult) bool {

@@ -52,6 +52,21 @@ func TestNormalizeVerificationRequest(t *testing.T) {
 	}
 }
 
+func TestVerificationConsoleChecksRequireTaskDiagnostics(t *testing.T) {
+	a := newApp()
+	a.status = "running"
+	a.taskID = "task"
+	a.order = []string{"p1"}
+	a.pages = map[string]*pageRecord{"p1": {id: "p1", diagnostics: false}}
+	if _, err := a.runVerification(context.Background(), verificationRequest{Checks: []verificationCheck{{Kind: "console"}}}); err == nil || !strings.Contains(err.Error(), trLang("zh", "err.verifyDiagnostics")) {
+		t.Fatalf("runVerification error = %v, want diagnostics prerequisite", err)
+	}
+	a.pages["p1"].diagnostics = true
+	if !a.activePagesHaveDiagnostics() {
+		t.Fatal("diagnostics not reported available when enabled")
+	}
+}
+
 func TestNormalizeVerificationRequestRejectsInvalidInput(t *testing.T) {
 	a := newApp()
 	cases := []struct {

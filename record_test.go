@@ -204,10 +204,16 @@ func TestRecorderScriptAndStepShots(t *testing.T) {
 	}
 
 	a.mu.Lock()
-	notice := a.notice
+	notice, noticePath := a.notice, a.noticePath
 	a.mu.Unlock()
-	if !strings.Contains(notice, r.dir) {
-		t.Fatalf("save notice %q should name the recording dir", notice)
+	// The message no longer embeds the folder (a 60-char path wrapped three
+	// lines in the 400px footer); the notice still carries it for the
+	// "open folder" action, and the message names the step count.
+	if noticePath != r.dir {
+		t.Fatalf("save notice path %q should name the recording dir", noticePath)
+	}
+	if !strings.Contains(notice, "1") {
+		t.Fatalf("save notice %q should name the step count", notice)
 	}
 }
 
