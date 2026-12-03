@@ -37,6 +37,53 @@ func writeScript(t *testing.T, n int) string {
 	return path
 }
 
+// TestDropRedundantSubmits covers the click→submit pair a form button produces:
+// keeping both submits the form twice on replay, once on the page the click
+// opened and once on the document navigation already produced.
+func TestDropRedundantSubmits(t *testing.T) {
+	click := func(ms float64) operation {
+		return operation{Type: "click", Anchor: anchor{Type: "id", Selector: "#order"}, Timestamp: ms}
+	}
+	submit := func(ms float64) operation {
+		return operation{Type: "submit", Anchor: anchor{Type: "css", Selector: "form"}, Timestamp: ms}
+	}
+	types := func(ops []operation) string {
+		var b strings.Builder
+		for _, op := range ops {
+			b.WriteString(op.Type)
+			b.WriteByte(' ')
+		}
+		return strings.TrimSpace(b.String())
+	}
+
+	cases := []struct {
+		name string
+		in   []operation
+		urls []string
+		want string
+	}{
+		{"click then submit", []operation{click(1000), submit(1010)}, nil, "click"},
+		{"submit without click", []operation{submit(1000)}, nil, "submit"},
+		{"enter after a late click", []operation{click(1000), submit(3000)}, nil, "click submit"},
+		{"submit before click is kept", []operation{submit(1000), click(1010)}, nil, "submit click"},
+		{"input then submit", []operation{
+			{Type: "input", Anchor: anchor{Type: "id", Selector: "#q"}, Timestamp: 1000},
+			submit(1010),
+		}, nil, "input submit"},
+		{"two button clicks", []operation{click(1000), submit(1010), click(1020), submit(1030)}, nil, "click click"},
+		{"empty", nil, nil, ""},
+		// Timestamps restart per document, so a click on one page followed by an
+		// Enter-submit on the next page must keep both operations.
+		{"cross-document keep", []operation{click(1000), submit(1100)}, []string{"https://a.com/one", "https://a.com/two"}, "click submit"},
+		{"same-document drop", []operation{click(1000), submit(1100)}, []string{"https://a.com/one", "https://a.com/one"}, "click"},
+	}
+	for _, c := range cases {
+		if got := types(dropRedundantSubmits(c.in, c.urls)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestLoadScript(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {

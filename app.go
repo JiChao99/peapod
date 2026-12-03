@@ -33,6 +33,7 @@ type pageConfig struct {
 	networkLatencyMs    float64
 	networkDownloadKbps float64
 	networkUploadKbps   float64
+	networkPreset       string
 	resW, resH          float64
 }
 
@@ -107,6 +108,12 @@ type pageState struct {
 	NavError     *navFailure         `json:"navError,omitempty"`
 	NetworkError string              `json:"networkError,omitempty"`
 	Warnings     []navigationWarning `json:"warnings,omitempty"`
+	// Diverged reports a follower that is no longer on the page the primary's
+	// flow maps onto it — the silent failure where every card still reads
+	// "ready" while the pages are actually on different steps. Expected is the
+	// URL it should be on, so the panel can offer a one-click realign.
+	Diverged bool   `json:"diverged,omitempty"`
+	Expected string `json:"expected,omitempty"`
 }
 
 // urlDraft keeps runtime URL edits stable while navigation updates the card.
@@ -239,9 +246,10 @@ type app struct {
 	// switch no longer flattens customized page sizes.
 	resByMode map[string][2]float64
 	resByPage map[string]map[string][2]float64
-	// advancedOpen expands the advanced-settings group (UA, sync pace, shared
-	// storage, recording); default collapsed. Main-thread only.
-	advancedOpen bool
+	// professionalMode shows per-page testing controls.
+	professionalMode bool
+	advancedOpen     bool
+	helpOpen         map[string]bool
 	// lastStatus/configScroll reset the setup form's scroll to the top whenever
 	// the task status changes, so a state change never leaves the user scrolled
 	// mid-form. Main-thread only.
@@ -265,6 +273,10 @@ type app struct {
 	syncDelay    string // continuous-operation pace in ms ("0" = instant); UI-owned like shareStorage
 	syncUI       map[string]*bool
 	urlDrafts    map[string]*urlDraft
+	// pageDetails remembers which runtime page cards are expanded to their URL /
+	// sync controls. Cards default to one summary line so ten pages stay
+	// scannable; UI-owned and reset with each new task.
+	pageDetails map[string]bool
 
 	// Setup profiles (profiles.go): profileName is the save-as input, profileSel
 	// the picked existing profile, profiles the cached list refreshed on
@@ -353,18 +365,18 @@ func newApp() *app {
 		lang:         "zh",
 		syncUI:       map[string]*bool{},
 		urlDrafts:    map[string]*urlDraft{},
+		pageDetails:  map[string]bool{},
 		canvasWidths: map[string]float64{},
 		canvasPos:    map[string][2]float64{},
 		verifyView: verificationView{
-			checks:    []verificationCheck{{Kind: "console", Operator: "clean"}},
+			checks:    []verificationCheck{{Kind: "http", Operator: "success"}},
 			timeoutMs: "5000",
 		},
 		configs: []*pageConfig{
 			{id: "c1", resW: 1280, resH: 800},
 			{id: "c2", resW: 1280, resH: 800},
-			{id: "c3", resW: 1280, resH: 800},
 		},
-		configSeq: 3,
+		configSeq: 2,
 	}
 	a.langVal.Store(a.lang)
 	a.profiles = listProfiles()
@@ -394,6 +406,15 @@ type resolvedPage struct {
 const (
 	maxNetworkLatencyMs = 60_000
 	maxNetworkKbps      = 1_000_000_000
+
+	networkPresetNormal  = "normal"
+	networkPresetWeak    = "weak"
+	networkPresetOffline = "offline"
+	networkPresetCustom  = "custom"
+
+	networkWeakLatencyMs    = 300
+	networkWeakDownloadKbps = 400
+	networkWeakUploadKbps   = 150
 )
 
 func makeNetworkConditions(offline bool, latencyMs, downloadKbps, uploadKbps float64) (mygo.NetworkConditions, error) {
@@ -418,6 +439,44 @@ func networkThroughputBytesPerSecond(kbps float64) int64 {
 		return 0
 	}
 	return max(1, int64(math.Round(kbps*125)))
+}
+
+func setNetworkPreset(cfg *pageConfig, preset string) {
+	cfg.networkPreset = preset
+	switch preset {
+	case networkPresetNormal:
+		cfg.networkOffline = false
+		cfg.networkLatencyMs = 0
+		cfg.networkDownloadKbps = 0
+		cfg.networkUploadKbps = 0
+	case networkPresetWeak:
+		cfg.networkOffline = false
+		cfg.networkLatencyMs = networkWeakLatencyMs
+		cfg.networkDownloadKbps = networkWeakDownloadKbps
+		cfg.networkUploadKbps = networkWeakUploadKbps
+	case networkPresetOffline:
+		cfg.networkOffline = true
+		cfg.networkLatencyMs = 0
+		cfg.networkDownloadKbps = 0
+		cfg.networkUploadKbps = 0
+	}
+}
+
+func networkPreset(cfg *pageConfig) string {
+	if cfg.networkPreset == networkPresetCustom {
+		return networkPresetCustom
+	}
+	switch {
+	case cfg.networkOffline && cfg.networkLatencyMs == 0 && cfg.networkDownloadKbps == 0 && cfg.networkUploadKbps == 0:
+		return networkPresetOffline
+	case !cfg.networkOffline && cfg.networkLatencyMs == networkWeakLatencyMs &&
+		cfg.networkDownloadKbps == networkWeakDownloadKbps && cfg.networkUploadKbps == networkWeakUploadKbps:
+		return networkPresetWeak
+	case !cfg.networkOffline && cfg.networkLatencyMs == 0 && cfg.networkDownloadKbps == 0 && cfg.networkUploadKbps == 0 && cfg.networkPreset != networkPresetCustom:
+		return networkPresetNormal
+	default:
+		return networkPresetCustom
+	}
 }
 
 func hasNetworkConditions(c mygo.NetworkConditions) bool {
@@ -618,16 +677,69 @@ func parseURLLines(raw string) []string {
 // defaultPageName derives a setup-row name from a URL. Same-host variants are
 // the common case (example.com/en vs example.com/zh), so the path is part of
 // the name; the host alone cannot tell them apart in cards or screenshots.
+// A leading locale-like segment (en-us, zh-cn, ja, pt-br) is the exception: it
+// is both short and exactly what the multi-locale flow needs to tell cards,
+// slots and screenshot filenames apart.
 func defaultPageName(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return strings.TrimSpace(raw)
+	}
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(segs) > 0 && looksLikeLocale(segs[0]) {
+		return segs[0]
 	}
 	name := u.Host
 	if path := strings.Trim(u.Path, "/"); path != "" {
 		name += "/" + path
 	}
 	return name
+}
+
+// looksLikeLocale reports whether a path segment reads as a language tag
+// (en, en-us, zh-hant, pt-br). Two- or three-letter primary subtag plus an
+// optional two-to-four-character region/script subtag.
+// commonLocaleCodes are primary language subtags that may legitimately appear
+// as the first path segment of a locale variant. Restricting the set keeps
+// ordinary paths such as /api, /app or /new from being mistaken for locales and
+// losing their host context in the generated page name.
+var commonLocaleCodes = map[string]bool{
+	"af": true, "am": true, "ar": true, "az": true, "be": true, "bg": true,
+	"bn": true, "bs": true, "ca": true, "cs": true, "cy": true, "da": true,
+	"de": true, "el": true, "en": true, "es": true, "et": true, "eu": true,
+	"fa": true, "fi": true, "fil": true, "fr": true, "ga": true, "gl": true,
+	"gu": true, "ha": true, "he": true, "hi": true, "hr": true, "hu": true,
+	"hy": true, "id": true, "ig": true, "is": true, "it": true, "ja": true,
+	"ka": true, "kk": true, "km": true, "kn": true, "ko": true, "ky": true,
+	"lo": true, "lt": true, "lv": true, "mk": true, "ml": true, "mn": true,
+	"mr": true, "ms": true, "mt": true, "my": true, "nb": true, "ne": true,
+	"nl": true, "no": true, "pa": true, "pl": true, "pt": true, "ro": true,
+	"ru": true, "rw": true, "si": true, "sk": true, "sl": true, "so": true,
+	"sq": true, "sr": true, "sv": true, "sw": true, "ta": true, "te": true,
+	"th": true, "tl": true, "tr": true, "uk": true, "ur": true, "uz": true,
+	"vi": true, "xh": true, "yo": true, "zh": true, "zu": true,
+}
+
+func looksLikeLocale(seg string) bool {
+	parts := strings.Split(seg, "-")
+	if len(parts) < 1 || len(parts) > 2 {
+		return false
+	}
+	if !commonLocaleCodes[strings.ToLower(parts[0])] {
+		return false
+	}
+	if len(parts) == 1 {
+		return true
+	}
+	if l := len(parts[1]); l < 2 || l > 4 {
+		return false
+	}
+	for _, r := range parts[1] {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return false
+		}
+	}
+	return true
 }
 
 // uniquePageName keeps generated names distinct against the rows already in
@@ -981,6 +1093,41 @@ func (a *app) gotoPageHome(id string) {
 	a.invalidate()
 }
 
+// realignPage puts a diverged follower back on the page the primary's flow maps
+// onto it, without reloading the primary or touching the other pages. It clears
+// pause/manual-nav state so the next primary move follows again.
+func (a *app) realignPage(id string) {
+	a.mu.Lock()
+	// Only a running task has pages to move; a stopping/cleaning task is tearing
+	// its views down, and a queued load there would race cleanup for nothing.
+	if a.status != "running" {
+		a.mu.Unlock()
+		return
+	}
+	p := a.pages[id]
+	var view *mygo.WebView
+	target := ""
+	if p != nil && !p.closed {
+		if primary := a.pages[a.primaryID]; primary != nil && !primary.closed {
+			target = mapNavigation(primary.base, p.base, primary.url)
+		}
+		if target != "" {
+			resetNavLocked(p)
+			p.manualNav = false
+			p.manualNavFrom = ""
+			p.pendingNav = ""
+			p.navPendingAt = time.Time{}
+			view = p.view
+			a.updatePageNavigationWarningsLocked(p, target)
+		}
+	}
+	a.mu.Unlock()
+	if view != nil && target != "" {
+		view.Page().LoadURL(target)
+	}
+	a.invalidate()
+}
+
 // screenshotAll captures every running page to a PNG named
 // {base}_{pageName}.png inside a per-batch folder under the user's
 // Pictures/Peapod screenshots root.
@@ -1065,10 +1212,10 @@ func (a *app) screenshotAll() {
 			return
 		}
 		if failed > 0 {
-			a.setNoticeOpenKey("warning", "notice.shotPartial", dir, true, saved, failed, dir)
+			a.setNoticeOpenKey("warning", "notice.shotPartial", dir, true, saved, failed)
 			return
 		}
-		a.setNoticeOpenKey("success", "notice.shotDone", dir, true, saved, dir)
+		a.setNoticeOpenKey("success", "notice.shotDone", dir, true, saved)
 	}()
 }
 
@@ -1212,6 +1359,17 @@ func (a *app) clearNoticeTag(tag string) {
 	a.clearNoticeLocked()
 	a.mu.Unlock()
 	a.pushState()
+}
+
+// dismissNotice hides the current notice. Errors used to stay pinned forever
+// with no way to clear them, which teaches users to ignore the footer; every
+// notice can now be dismissed, and the next event replaces it as before.
+func (a *app) dismissNotice() {
+	a.mu.Lock()
+	a.clearNoticeLocked()
+	a.mu.Unlock()
+	a.pushState()
+	a.invalidate()
 }
 
 // userArtifactRoot is the user-writable root for saved artifacts (screenshots,
@@ -1667,12 +1825,24 @@ func (a *app) snapshot() appState {
 			pending++
 		}
 		syncing := p.status == "ready" && pending > 0
-		st.Pages = append(st.Pages, pageState{
+		ps := pageState{
 			ID: p.id, Name: p.name, URL: p.url, Status: p.status,
 			SyncOn: p.syncOn, IsPrimary: p.isPrimary, Error: p.lastError, NavError: p.navError, NetworkError: p.networkError,
 			ResW: p.resW, ResH: p.resH, Syncing: syncing, Pending: pending,
 			Warnings: cloneNavigationWarnings(p.navWarnings),
-		})
+		}
+		// A follower is diverged when the primary's current page maps onto it as
+		// a URL it is not on. Pages that are mid-navigation, queued, paused or
+		// explicitly moved are not flagged: they are visibly busy or already
+		// explained elsewhere.
+		if primary := a.pages[a.primaryID]; primary != nil && !primary.closed &&
+			!p.isPrimary && p.syncOn && p.status == "ready" && p.pendingNav == "" && p.queue != nil && pending == 0 {
+			if want := mapNavigation(primary.base, p.base, primary.url); want != "" && !sameFollowURLNormalized(want, p.url) {
+				ps.Diverged = true
+				ps.Expected = want
+			}
+		}
+		st.Pages = append(st.Pages, ps)
 		if p.lastError != nil {
 			st.Errors = append(st.Errors, *p.lastError)
 		}

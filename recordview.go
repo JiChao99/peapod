@@ -1285,7 +1285,16 @@ func (a *app) renderRecDetail(c *ui.Context, tk *theme.Tokens) {
 					ui.Text(c, a.tr("rec.sessErr", d.meta.sessErr)).FontSize(12).TextColor(tk.Warning).Wrap()
 				}
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					if action.Button(c, a.tr("rec.replay"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Clicked() {
+					// Disable only when both the summary and the loaded timeline
+					// show nothing: a torn session (missing summary.json) can
+					// still carry a replayable script.jsonl.
+					empty := d.meta.ops == 0 && len(d.steps) == 0
+					replayBtn := action.Button(c, a.tr("rec.replay"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).
+						Disabled(empty)
+					if empty {
+						replayBtn.Tooltip(a.tr("err.replayEmpty"))
+					}
+					if replayBtn.Clicked() {
 						a.replayRecording(d.meta.dir)
 					}
 					if action.Button(c, a.tr("rec.export"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {

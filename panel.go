@@ -80,6 +80,7 @@ func (a *app) view(c *ui.Context) {
 		a.replayEntryURL = ""
 		a.syncUI = map[string]*bool{}
 		a.urlDrafts = map[string]*urlDraft{}
+		a.pageDetails = map[string]bool{}
 		if st.Status == "starting" {
 			a.mu.Lock()
 			a.canvasWidths = map[string]float64{}
@@ -156,10 +157,29 @@ func (a *app) view(c *ui.Context) {
 	// this window-level fallback still closes it. Dialogs built with Modal()
 	// suspend window shortcuts while they show, so an open confirm wins.
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
-		if a.recView.open && a.recView.lightbox == nil {
+		switch {
+		case a.recView.open && a.recView.lightbox == nil:
 			a.toggleRecordings()
-		} else if a.verifyView.open {
+		case a.verifyView.open:
 			a.toggleVerification()
+		case a.snapshot().Status == "starting":
+			// Esc cancels the launch countdown, the same escape hatch the
+			// footer's Cancel button offers.
+			a.cancelStart()
+		}
+	})
+
+	// Cmd/Ctrl+Enter drives the footer's primary action, so a run can be
+	// started and stopped without reaching for the mouse.
+	c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, func() {
+		switch a.snapshot().Status {
+		case "idle":
+			a.startTask()
+		case "running":
+			a.confirmStop = true
+			a.invalidate()
+		case "starting":
+			a.cancelStart()
 		}
 	})
 
@@ -231,6 +251,15 @@ func (a *app) renderPanel(c *ui.Context, tk *theme.Tokens, st appState) {
 		if (st.Status == "running" || st.Status == "stopping") && len(st.Errors) > 0 {
 			ui.Column(c).Padding(12, 20, 0, 20).Children(func() {
 				a.renderSyncErrorBar(c, tk, st)
+			})
+		}
+		// Divergence is pinned for the same reason: the page that fell off the
+		// flow can be scrolled out of view, but the repair action must not be.
+		// Only a running task can repair its pages; during stopping the pinned
+		// warning would offer an action realignPage refuses anyway.
+		if st.Status == "running" && divergedCount(st) > 0 {
+			ui.Column(c).Padding(12, 20, 8, 20).Children(func() {
+				a.renderConsistencyWarn(c, tk, st)
 			})
 		}
 		layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical, Fade: true, State: &a.configScroll}, func() {
@@ -336,7 +365,115 @@ func (a *app) renderNotice(c *ui.Context, tk *theme.Tokens, st appState) {
 				c.OpenURL(fileURL(st.NoticePath))
 			}
 		}
+		ui.Row(c).Height(18).AlignItems(ui.Center).Shrink(0).Children(func() {
+			close := ui.ButtonBase(c).Label(a.tr("ui.dismiss")).Tooltip(a.tr("ui.dismiss")).Size(20, 20).Center().
+				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
+			if close.Hovered() {
+				close.TextColor(tk.Text).Background(tk.FillTertiary)
+			}
+			close.Children(func() { ui.Icon(c, lucide.X()).FontSize(13) })
+			if close.Clicked() {
+				a.dismissNotice()
+			}
+		})
 	})
+}
+
+// consistencyCounts returns how many synced followers sit on the page the
+// primary's flow maps onto them, out of all synced followers.
+func consistencyCounts(st appState) (ok, total int) {
+	for _, ps := range st.Pages {
+		if ps.IsPrimary {
+			// The primary is the flow's anchor: it counts in the total so a
+			// two-page task reads "2/2" rather than "1/1", and it is ok once its
+			// own page is ready.
+			total++
+			if ps.Status == "ready" {
+				ok++
+			}
+			continue
+		}
+		if !ps.SyncOn {
+			continue
+		}
+		// A follower mid-replay is not settled yet; leaving it out of both
+		// numbers avoids a green count flickering while it catches up.
+		if ps.Syncing || ps.Pending > 0 {
+			continue
+		}
+		total++
+		// A paused or failed follower is not "in sync" in any sense the user
+		// cares about; counting it as ok made the panel show "1/1 一致" next to
+		// a red sync-failure bar.
+		if !ps.Diverged && ps.Status == "ready" {
+			ok++
+		}
+	}
+	return ok, total
+}
+
+// divergedCount is how many pages are currently off the primary's flow.
+func divergedCount(st appState) int {
+	n := 0
+	for _, ps := range st.Pages {
+		if ps.Diverged {
+			n++
+		}
+	}
+	return n
+}
+
+// renderConsistency is the calm, in-flow half of the signal: when every page is
+// on the same step it states the count once, in the scrolling content. The
+// alarmed half lives pinned above the list (renderConsistencyWarn).
+func (a *app) renderConsistency(c *ui.Context, tk *theme.Tokens, st appState) {
+	ok, total := consistencyCounts(st)
+	if total == 0 || ok < total {
+		return
+	}
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, lucide.CircleCheck()).FontSize(13).TextColor(tk.Success).Shrink(0)
+		ui.Text(c, a.tr("ui.consistency.ok", ok, total)).FontSize(12).TextColor(tk.TextTertiary).Grow(1).SingleLine()
+	})
+}
+
+// renderConsistencyWarn pins the split-flow warning and its one-click repair
+// above the page list, so it cannot scroll out of view.
+func (a *app) renderConsistencyWarn(c *ui.Context, tk *theme.Tokens, st appState) {
+	// Count diverged followers and total followers separately: paused or failed
+	// pages are not "diverged" and "全部回到对应页" cannot repair them, so the
+	// warning must not inflate its number with them.
+	diverged := divergedCount(st)
+	total := 0
+	for _, ps := range st.Pages {
+		if !ps.IsPrimary && ps.SyncOn {
+			total++
+		}
+	}
+	if diverged <= 0 {
+		return
+	}
+	ui.Column(c).Gap(8).Padding(10, 12).Radius(tk.BorderRadiusLG).AlignItems(ui.Stretch).
+		Background(tk.WarningFillTertiary).Border(1, tk.Warning).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.TriangleAlert()).FontSize(15).TextColor(tk.Warning).Shrink(0)
+			ui.Text(c, a.tr("ui.consistency.diverged", diverged, total)).FontSize(13).Bold().
+				TextColor(tk.Text).Grow(1).MinWidth(0).Wrap()
+		})
+		if action.Button(c, a.tr("ui.consistency.realignAll"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).
+			AlignSelf(ui.Stretch).Clicked() {
+			a.realignAllDiverged()
+		}
+	})
+}
+
+// realignAllDiverged reloads every diverged follower onto the primary's mapped page.
+func (a *app) realignAllDiverged() {
+	for _, ps := range a.snapshot().Pages {
+		if ps.Diverged {
+			a.realignPage(ps.ID)
+		}
+	}
 }
 
 // renderReplay shows an in-flight replay's progress with a Cancel button, and
@@ -465,10 +602,9 @@ func (a *app) renderProfileDelete(c *ui.Context, tk *theme.Tokens) {
 func (a *app) panelAction(c *ui.Context, tk *theme.Tokens, st appState) {
 	switch st.Status {
 	case "running":
-		if action.Button(c, a.tr("ui.stop"), action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
-			AlignSelf(ui.Stretch).Clicked() {
-			a.confirmStop = true
-		}
+		// Stop sits where Start was, so it must not look like Start: an outlined
+		// danger button reads as the destructive action even before the confirm.
+		a.dangerButton(c, tk, a.tr("ui.stop"), func() { a.confirmStop = true })
 		if feedback.Modal(c, &a.confirmStop, feedback.ModalProps{
 			Title:      a.tr("ui.stop.confirm.title"),
 			OkText:     a.tr("ui.stop.confirm.ok"),
@@ -502,8 +638,15 @@ func (a *app) panelAction(c *ui.Context, tk *theme.Tokens, st appState) {
 }
 
 func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
-	ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+	profilesHelp := false
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		a.fieldLabel(c, tk, a.tr("ui.profiles"))
+		profilesHelp = a.helpButton(c, tk, "profiles", "ui.profiles.help")
+	})
+	if profilesHelp {
+		a.helpText(c, tk, "profiles", "ui.profiles.help")
+	}
+	ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
 		a.profileSelect(c, tk)
 		if a.profileSel != a.profileShownSel {
 			a.profileShownSel = a.profileSel
@@ -528,7 +671,7 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-				field.Input(c, &a.profileName, field.InputProps{Placeholder: a.tr("ui.profiles.placeholder"), Variant: field.InputFilled})
+				field.Input(c, &a.profileName, field.InputProps{Placeholder: a.tr("ui.profiles.placeholder"), Variant: field.InputFilled}).Label(a.tr("ui.profiles"))
 			})
 			if action.Button(c, a.tr("ui.profiles.save"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
 				a.requestSaveProfile(a.profileName)
@@ -537,10 +680,38 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		if !a.profileNameDirty && a.profileName != a.profileNameAuto {
 			a.profileNameDirty = true
 		}
-		ui.Text(c, a.tr("ui.profiles.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
 	})
 
-	a.fieldLabel(c, tk, a.tr("ui.viewMode"))
+	modeHelp := false
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		a.fieldLabel(c, tk, a.tr("ui.mode"))
+		modeHelp = a.helpButton(c, tk, "setup.mode", "ui.mode.help")
+		ui.Row(c).Grow(1)
+		if a.professionalMode {
+			if action.Button(c, a.tr("ui.mode.simple"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
+				a.professionalMode = false
+			}
+			if action.Button(c, a.tr("ui.mode.professional"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Clicked() {
+				a.professionalMode = true
+			}
+		} else {
+			if action.Button(c, a.tr("ui.mode.simple"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Clicked() {
+				a.professionalMode = false
+			}
+			if action.Button(c, a.tr("ui.mode.professional"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
+				a.professionalMode = true
+			}
+		}
+	})
+	if modeHelp {
+		a.helpText(c, tk, "setup.mode", "ui.mode.help")
+	}
+
+	viewHelp := false
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		a.fieldLabel(c, tk, a.tr("ui.viewMode"))
+		viewHelp = a.helpButton(c, tk, "view.mode", "ui.viewMode.hint")
+	})
 	field.Select(c, &a.viewMode, field.SelectProps{
 		Options: []field.SelectOption{
 			{Value: "desktop", Label: a.tr("ui.viewMode.desktop"), Icon: lucide.Monitor()},
@@ -549,40 +720,49 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		},
 		Variant: field.InputOutlined,
 	}).AlignSelf(ui.Stretch)
+	if viewHelp {
+		a.helpText(c, tk, "view.mode", "ui.viewMode.hint")
+	}
 
-	// Primary workflow first: pages + URL template + start stay reachable
-	// without scrolling; the advanced knobs live in a collapsed group below.
 	// Add/bulk sit on the section header so they stay visible no matter how far
 	// the row list grows.
+	pagesHelp := false
 	ui.Column(c).Gap(2).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			a.fieldLabel(c, tk, a.tr("ui.pages", len(a.configs)))
+			pagesHelp = a.helpButton(c, tk, "pages", "ui.pages.help")
 			ui.Row(c).Grow(1)
 			if len(a.configs) < 10 {
 				a.iconButton(c, tk, lucide.Plus(), a.tr("ui.addPage"), func() { a.pendingAdd = true })
 			}
-			if !a.templateMode() && len(a.configs) < 10 {
+			if a.professionalMode && !a.templateMode() && len(a.configs) < 10 {
 				a.iconButton(c, tk, lucide.ListPlus(), a.tr("ui.bulk"), func() { a.bulkOpen = !a.bulkOpen })
 			}
 		})
-		hint := a.tr("ui.pages.hint")
-		if a.templateMode() {
-			hint = a.tr("ui.pages.hintTemplate")
+		if pagesHelp {
+			a.helpText(c, tk, "pages", "ui.pages.help")
 		}
-		ui.Text(c, hint).FontSize(12).TextColor(tk.TextTertiary).Wrap()
 	})
 
 	// The bulk editor opens right under the header that toggled it; rendering it
 	// after the rows would put the result of the click off-screen.
-	if a.bulkOpen && len(a.configs) < 10 && !a.templateMode() {
+	if a.professionalMode && a.bulkOpen && len(a.configs) < 10 && !a.templateMode() {
 		a.bulkBody(c, tk)
 	}
 
-	ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
-		a.fieldLabel(c, tk, a.tr("ui.template"))
-		field.Input(c, &a.template, field.InputProps{Placeholder: a.tr("ui.template.placeholder"), Variant: field.InputFilled})
-		ui.Text(c, a.tr("ui.template.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
-	})
+	if a.professionalMode || a.templateMode() {
+		templateHelp := false
+		ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				a.fieldLabel(c, tk, a.tr("ui.template"))
+				templateHelp = a.helpButton(c, tk, "url.template", "ui.template.hint")
+			})
+			field.Input(c, &a.template, field.InputProps{Placeholder: a.tr("ui.template.placeholder"), Variant: field.InputFilled}).Label(a.tr("ui.template"))
+		})
+		if templateHelp {
+			a.helpText(c, tk, "url.template", "ui.template.hint")
+		}
+	}
 	// Re-validate while any field is flagged so a corrected value clears its own
 	// outline (and the scroll target advances to the next failing field).
 	if len(a.fieldErr) > 0 {
@@ -614,7 +794,9 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		a.pendingDup = ""
 	}
 
-	a.advancedBody(c, tk)
+	if a.professionalMode {
+		a.advancedBody(c, tk)
+	}
 }
 
 // profileSelect keeps long profile lists usable; field.Select only clips its popup.
@@ -676,6 +858,25 @@ func (a *app) profileSelect(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
+func (a *app) renderNetworkTune(c *ui.Context, tk *theme.Tokens, cfg *pageConfig) {
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, a.tr("ui.network.offline")).FontSize(13).TextColor(tk.TextSecondary)
+		choice.Switch(c, &cfg.networkOffline, choice.SwitchProps{Size: theme.Small})
+		ui.Row(c).Grow(1)
+	})
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+			field.InputNumber(c, &cfg.networkLatencyMs, field.InputNumberProps{Min: 0, Max: maxNetworkLatencyMs, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.latency"))
+		})
+		ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+			field.InputNumber(c, &cfg.networkDownloadKbps, field.InputNumberProps{Min: 0, Max: maxNetworkKbps, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.download"))
+		})
+		ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+			field.InputNumber(c, &cfg.networkUploadKbps, field.InputNumberProps{Min: 0, Max: maxNetworkKbps, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.upload"))
+		})
+	})
+}
+
 // advancedBody groups the secondary knobs — User-Agent, sync pace, shared
 // storage and operation recording — behind a chevron header, collapsed by
 // default so the primary pages+start workflow stays above the fold.
@@ -704,7 +905,10 @@ func (a *app) advancedBody(c *ui.Context, tk *theme.Tokens) {
 		ui.Column(c).Gap(14).Padding(12).Radius(tk.BorderRadiusLG).AlignItems(ui.Stretch).
 			Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
 			ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
-				a.fieldLabel(c, tk, a.tr("ui.ua"))
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					a.fieldLabel(c, tk, a.tr("ui.ua"))
+					a.helpButton(c, tk, "ua", "ui.ua.hint")
+				})
 				opts := make([]field.SelectOption, 0, len(uaPresets))
 				for _, p := range uaPresets {
 					opts = append(opts, field.SelectOption{Value: p.key, Label: a.tr("ui.ua." + p.key), Icon: uaIcon(p.key)})
@@ -716,11 +920,14 @@ func (a *app) advancedBody(c *ui.Context, tk *theme.Tokens) {
 				if a.uaPreset == uaCustom {
 					field.Input(c, &a.uaCustom, field.InputProps{Placeholder: a.tr("ui.ua.custom.placeholder"), Variant: field.InputFilled})
 				}
-				ui.Text(c, a.tr("ui.ua.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+				a.helpText(c, tk, "ua", "ui.ua.hint")
 			})
 
 			ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
-				a.fieldLabel(c, tk, a.tr("ui.syncDelay"))
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					a.fieldLabel(c, tk, a.tr("ui.syncDelay"))
+					a.helpButton(c, tk, "sync.delay", "ui.syncDelay.hint")
+				})
 				opts := make([]field.SelectOption, 0, len(syncDelayOptions))
 				for _, v := range syncDelayOptions {
 					opts = append(opts, field.SelectOption{Value: v, Label: a.tr("ui.syncDelay." + v)})
@@ -729,37 +936,49 @@ func (a *app) advancedBody(c *ui.Context, tk *theme.Tokens) {
 					Options: opts,
 					Variant: field.InputOutlined,
 				}).AlignSelf(ui.Stretch)
-				ui.Text(c, a.tr("ui.syncDelay.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+				a.helpText(c, tk, "sync.delay", "ui.syncDelay.hint")
 			})
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, a.tr("ui.shareStorage")).FontSize(14).TextColor(tk.Text)
-					ui.Text(c, a.tr("ui.shareStorage.hint")).FontSize(12).TextColor(tk.TextTertiary)
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.tr("ui.shareStorage")).FontSize(14).TextColor(tk.Text)
+						a.helpButton(c, tk, "share.storage", "ui.shareStorage.hint")
+					})
+					a.helpText(c, tk, "share.storage", "ui.shareStorage.hint")
 				})
 				choice.Switch(c, &a.shareStorage, choice.SwitchProps{})
 			})
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, a.tr("ui.primaryOnly")).FontSize(14).TextColor(tk.Text)
-					ui.Text(c, a.tr("ui.primaryOnly.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.tr("ui.primaryOnly")).FontSize(14).TextColor(tk.Text)
+						a.helpButton(c, tk, "primary.only", "ui.primaryOnly.hint")
+					})
+					a.helpText(c, tk, "primary.only", "ui.primaryOnly.hint")
 				})
 				choice.Switch(c, &a.primaryOnly, choice.SwitchProps{})
 			})
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, a.tr("ui.record")).FontSize(14).TextColor(tk.Text)
-					ui.Text(c, a.tr("ui.record.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.tr("ui.record")).FontSize(14).TextColor(tk.Text)
+						a.helpButton(c, tk, "record", "ui.record.hint")
+					})
+					a.helpText(c, tk, "record", "ui.record.hint")
 				})
 				choice.Switch(c, &a.record, choice.SwitchProps{})
 			})
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, a.tr("ui.diagnostics")).FontSize(14).TextColor(tk.Text)
-					ui.Text(c, a.tr("ui.diagnostics.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, a.tr("ui.diagnostics")).FontSize(14).TextColor(tk.Text)
+						a.helpButton(c, tk, "diagnostics", "ui.diagnostics.hint")
+					})
+					a.helpText(c, tk, "diagnostics", "ui.diagnostics.hint")
 				})
 				choice.Switch(c, &a.diagnostics, choice.SwitchProps{})
 			})
@@ -825,6 +1044,9 @@ func (a *app) bulkBody(c *ui.Context, tk *theme.Tokens) {
 }
 
 func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) {
+	if a.fieldErr["network:"+cfg.id] != "" || a.fieldErr["inject:"+cfg.id] != "" {
+		a.professionalMode = true
+	}
 	c = c.Key(cfg.id)
 	row := ui.Column(c).Gap(8).Padding(12).Radius(tk.BorderRadiusLG).AlignItems(ui.Stretch).
 		Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
@@ -836,23 +1058,23 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 			}
 			ui.Row(c).Grow(1)
 			if len(a.configs) < 10 {
-				cp := ui.ButtonBase(c).Label(a.tr("ui.page.copy")).Tooltip(a.tr("ui.page.copy")).Size(28, 28).Center().
+				cp := ui.ButtonBase(c).Label(a.tr("ui.page.copy")).Tooltip(a.tr("ui.page.copy")).Size(32, 32).Center().
 					Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
 				if cp.Hovered() {
 					cp.TextColor(tk.Primary).Background(tk.FillTertiary)
 				}
-				cp.Children(func() { ui.Icon(c, lucide.Copy()).FontSize(15) })
+				cp.Children(func() { ui.Icon(c, lucide.Copy()).FontSize(16) })
 				if cp.Clicked() {
 					a.pendingDup = cfg.id
 				}
 			}
 			if i > 0 && len(a.configs) > 2 {
-				rm := ui.ButtonBase(c).Label(a.tr("ui.page.remove")).Tooltip(a.tr("ui.page.remove")).Size(28, 28).Center().
+				rm := ui.ButtonBase(c).Label(a.tr("ui.page.remove")).Tooltip(a.tr("ui.page.remove")).Size(32, 32).Center().
 					Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
 				if rm.Hovered() {
 					rm.TextColor(tk.Error).Background(tk.ErrorFillTertiary)
 				}
-				rm.Children(func() { ui.Icon(c, lucide.Trash2()).FontSize(15) })
+				rm.Children(func() { ui.Icon(c, lucide.Trash2()).FontSize(16) })
 				if rm.Clicked() {
 					a.pendingRemove = cfg.id
 				}
@@ -865,13 +1087,27 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 				Invalid: a.fieldErr["vars:"+cfg.id] != ""}).Label(a.tr("ui.vars"))
 			a.fieldErrorText(c, tk, "vars:"+cfg.id)
 		}
+		if a.templateMode() {
+			// In template mode this input holds a path, not a URL. Say so with a
+			// persistent label: the placeholder is gone as soon as a value lands.
+			a.fieldLabel(c, tk, a.tr("ui.page.path"))
+		}
 		field.Input(c, &cfg.url, field.InputProps{Placeholder: a.urlPlaceholder(i), Variant: field.InputFilled,
 			Invalid: a.fieldErr["page:"+cfg.id] != ""}).Label(a.tr("ui.page.urlLabel"))
 		a.fieldErrorText(c, tk, "page:"+cfg.id)
+		if !a.professionalMode && !a.templateMode() {
+			return
+		}
 		if a.templateMode() {
 			ui.Text(c, a.templatePreview(cfg)).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 		}
-		ui.Text(c, a.tr("ui.res")).FontSize(12).TextColor(tk.TextTertiary)
+		if !a.professionalMode {
+			return
+		}
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			a.fieldLabel(c, tk, a.tr("ui.res"))
+			a.helpButton(c, tk, "resolution:"+cfg.id, "ui.res.help")
+		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				field.InputNumber(c, &cfg.resW, field.InputNumberProps{Min: 200, Max: 3840, Step: 10, Placeholder: a.tr("ui.res.w"), Variant: field.InputFilled}).
@@ -884,33 +1120,35 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 			})
 		})
 		ui.Column(c).Gap(4).AlignItems(ui.Stretch).Children(func() {
-			ui.Text(c, a.tr("ui.network")).FontSize(12).TextColor(tk.TextTertiary)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("ui.network.offline")).FontSize(13).TextColor(tk.TextSecondary)
-				choice.Switch(c, &cfg.networkOffline, choice.SwitchProps{Size: theme.Small})
-				ui.Row(c).Grow(1)
+			a.helpText(c, tk, "resolution:"+cfg.id, "ui.res.help")
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("ui.network")).FontSize(12).TextColor(tk.TextTertiary)
+				a.helpButton(c, tk, "network:"+cfg.id, "ui.network.hint")
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-					field.InputNumber(c, &cfg.networkLatencyMs, field.InputNumberProps{Min: 0, Max: maxNetworkLatencyMs, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.latency"))
-				})
-				ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-					field.InputNumber(c, &cfg.networkDownloadKbps, field.InputNumberProps{Min: 0, Max: maxNetworkKbps, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.download"))
-				})
-				ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
-					field.InputNumber(c, &cfg.networkUploadKbps, field.InputNumberProps{Min: 0, Max: maxNetworkKbps, Step: 100, Variant: field.InputFilled}).Label(a.tr("ui.network.upload"))
-				})
-			})
-			ui.Text(c, a.tr("ui.network.hint")).FontSize(11).TextColor(tk.TextTertiary).Wrap()
+			preset := networkPreset(cfg)
+			field.Select(c, &preset, field.SelectProps{Options: []field.SelectOption{
+				{Value: networkPresetNormal, Label: a.tr("ui.network.preset.normal")},
+				{Value: networkPresetWeak, Label: a.tr("ui.network.preset.weak")},
+				{Value: networkPresetOffline, Label: a.tr("ui.network.preset.offline")},
+				{Value: networkPresetCustom, Label: a.tr("ui.network.preset.custom")},
+			}, Variant: field.InputOutlined}).AlignSelf(ui.Stretch)
+			setNetworkPreset(cfg, preset)
+			if preset == networkPresetCustom {
+				a.renderNetworkTune(c, tk, cfg)
+			}
+			a.helpText(c, tk, "network:"+cfg.id, "ui.network.hint")
 			a.fieldErrorText(c, tk, "network:"+cfg.id)
-			ui.Text(c, a.tr("ui.inject.js")).FontSize(12).TextColor(tk.TextTertiary)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("ui.inject.js")).FontSize(12).TextColor(tk.TextTertiary)
+				a.helpButton(c, tk, "inject:"+cfg.id, "ui.inject.js.hint")
+			})
 			field.TextArea(c, &cfg.injectJS, field.TextAreaProps{
 				Placeholder: a.tr("ui.inject.js.placeholder"),
 				MinRows:     2,
 				MaxRows:     4,
 				Variant:     field.InputFilled,
-			}).AlignSelf(ui.Stretch)
-			ui.Text(c, a.tr("ui.inject.js.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+			}).AlignSelf(ui.Stretch).Label(a.tr("ui.inject.js"))
+			a.helpText(c, tk, "inject:"+cfg.id, "ui.inject.js.hint")
 			a.fieldErrorText(c, tk, "inject:"+cfg.id)
 		})
 	})
@@ -972,7 +1210,7 @@ func (a *app) templatePreview(cfg *pageConfig) string {
 
 func (a *app) urlPlaceholder(i int) string {
 	if a.templateMode() {
-		return a.tr("ui.page.path")
+		return a.tr("ui.page.pathPlaceholder")
 	}
 	if i == 0 {
 		return a.tr("ui.page.urlPrimary")
@@ -991,55 +1229,50 @@ func (a *app) runtimeBody(c *ui.Context, tk *theme.Tokens, st appState) {
 			ui.Text(c, st.RecordDir).FontSize(12).TextColor(tk.TextTertiary).Grow(1).MinWidth(0).SingleLine()
 		})
 	}
+	a.renderConsistency(c, tk, st)
 	if st.Replay != nil {
 		a.renderReplay(c, tk, st.Replay)
 	}
 
-	// Batch actions come before the page cards: with ten variants the cards can
-	// fill the whole sidebar, and screenshot would otherwise sit below the fold.
-	ui.Column(c).Gap(8).Padding(12).Radius(tk.BorderRadiusLG).AlignItems(ui.Stretch).
-		Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
-		a.fieldLabel(c, tk, a.tr("ui.shot"))
-		field.Input(c, &a.shotName, field.InputProps{Placeholder: a.tr("ui.shot.placeholder"), Variant: field.InputFilled})
-		base := strings.TrimSpace(a.shotName)
-		if base == "" {
-			base = "screenshot"
+	// The page cards are the run's object; the batch screenshot is one compact
+	// row so it stays reachable without spending a third of the first screen on
+	// a filename field. Where files land is in the label's tooltip, and the
+	// result notice names the folder after a capture.
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, a.tr("ui.shot")).FontSize(12).TextColor(tk.TextTertiary).Tooltip(a.tr("ui.shot.hint")).Shrink(0)
+		field.Input(c, &a.shotName, field.InputProps{Placeholder: a.tr("ui.shot.placeholder"), Variant: field.InputFilled}).
+			Label(a.tr("ui.shot")).Grow(1).MinWidth(0)
+		btn := action.Button(c, a.tr("ui.shotAll"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).
+			Shrink(0).Disabled(st.ShotBusy)
+		if btn.Clicked() {
+			a.screenshotAll()
 		}
-		first := ""
-		if len(st.Pages) > 0 {
-			first = st.Pages[0].Name
+		if st.ShotBusy {
+			feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
 		}
-		ui.Text(c, a.tr("ui.shot.preview", sanitizeFileName(base), sanitizeFileName(first))).
-			FontSize(12).TextColor(tk.TextTertiary).SingleLine()
-		ui.Row(c).Gap(8).AlignItems(ui.Center).AlignSelf(ui.Stretch).Children(func() {
-			btn := action.Button(c, a.tr("ui.shot.button"), action.ButtonProps{Variant: action.Default}).
-				Grow(1).Disabled(st.ShotBusy)
-			if btn.Clicked() {
-				a.screenshotAll()
-			}
-			if st.ShotBusy {
-				feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
-			}
-		})
-		if st.ViewMode == "free" {
-			if action.Button(c, a.tr("ui.canvas.shot"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).
-				AlignSelf(ui.Stretch).Disabled(st.ShotBusy).Clicked() {
-				a.screenshotCanvas()
-			}
-		}
-		ui.Text(c, a.tr("ui.shot.hint")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
 	})
+	if st.ViewMode == "free" {
+		if action.Button(c, a.tr("ui.canvas.shot"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).
+			AlignSelf(ui.Stretch).Disabled(st.ShotBusy).Clicked() {
+			a.screenshotCanvas()
+		}
+	}
 
 	for _, ps := range st.Pages {
-		a.pageCard(c, tk, ps, st.ActiveID, st.ViewMode, st.PrimaryOnly)
+		a.pageCard(c, tk, ps, st.ActiveID, st.ViewMode, st.PrimaryOnly, st.Status == "running")
 	}
 }
 
-func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, viewMode string, primaryOnly bool) {
+func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, viewMode string, primaryOnly, canRepair bool) {
 	locked := primaryOnly && !ps.IsPrimary
+	expanded := a.pageDetails[ps.ID]
 	c = c.Key(ps.ID)
 	card := clickableCard(c, tk, ps.Name, ps.ID == activeID, func() { a.setActive(ps.ID) })
-	card.AlignSelf(ui.Stretch).Padding(14).Gap(10)
+	if expanded {
+		card.AlignSelf(ui.Stretch).Padding(14).Gap(10)
+	} else {
+		card.AlignSelf(ui.Stretch).Padding(12).Gap(6)
+	}
 	card.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, ps.Name).FontSize(15).Bold().TextColor(tk.TextHeading).Grow(1).MinWidth(0).SingleLine()
@@ -1053,8 +1286,36 @@ func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, 
 				}
 				display.Tag(c, label, display.TagProps{Color: display.TagProcessing, Size: theme.Small, Round: true, Icon: lucide.RefreshCw()})
 			}
-			display.Tag(c, a.pageStatusLabel(ps.Status), display.TagProps{Color: pageStatusColor(ps.Status), Size: theme.Small, Round: true})
+			if ps.Diverged {
+				// One state tag, not two: a page that fell off the flow is not
+				// "ready" in any useful sense, and the repair action has to stay
+				// above the fold even when the card is clipped.
+				display.Tag(c, a.tr("ui.page.diverged"), display.TagProps{Color: display.TagWarning, Size: theme.Small, Round: true})
+				if canRepair {
+					btn := action.Button(c, a.tr("ui.page.realign"), action.ButtonProps{Variant: action.Default, Size: theme.Small})
+					if ps.Expected != "" {
+						btn.Tooltip(ps.Expected)
+					}
+					if btn.Clicked() {
+						a.realignPage(ps.ID)
+					}
+				}
+			} else {
+				display.Tag(c, a.pageStatusLabel(ps.Status), display.TagProps{Color: pageStatusColor(ps.Status), Size: theme.Small, Round: true})
+			}
+			a.pageDetailsToggle(c, tk, ps.ID, expanded)
 		})
+		if !expanded {
+			// Keep one line of URL context; the editable field and the sync
+			// controls sit behind the chevron so ten pages stay scannable.
+			shown := ps.URL
+			if shown == "" {
+				shown = a.tr("ui.page.urlLabel")
+			}
+			ui.Text(c, shown).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+		}
+		// Canvas width is a free-canvas-only control users adjust constantly;
+		// it stays on the summary so resizing never needs the card expanded.
 		if viewMode == "free" {
 			w := a.canvasWidthForID(ps.ID)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1064,26 +1325,28 @@ func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, 
 				a.iconButton(c, tk, lucide.Plus(), a.tr("ui.canvas.larger"), func() { a.resizeCanvasPage(ps.ID, canvasStep) }, w >= canvasMaxWidth)
 			})
 		}
-		draft := a.runtimeURLDraft(ps.ID, ps.URL)
-		ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
-			field.Input(c, &draft.value, field.InputProps{Placeholder: a.tr("ui.page.urlLabel"), Variant: field.InputFilled}).
-				Label(a.tr("ui.page.urlLabel")).Disabled(locked)
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, a.tr("ui.page.urlHint")).FontSize(11).TextColor(tk.TextTertiary).Grow(1).Wrap()
-				open := action.Button(c, a.tr("ui.page.urlOpen"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Disabled(locked)
-				if open.Clicked() {
-					if err := a.navigatePage(ps.ID, draft.value); err != nil {
-						a.setNoticeErr(err.Error())
+		if expanded {
+			draft := a.runtimeURLDraft(ps.ID, ps.URL)
+			ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+				field.Input(c, &draft.value, field.InputProps{Placeholder: a.tr("ui.page.urlLabel"), Variant: field.InputFilled}).
+					Label(a.tr("ui.page.urlLabel")).Disabled(locked)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, a.tr("ui.page.urlHint")).FontSize(11).TextColor(tk.TextTertiary).Grow(1).Wrap()
+					open := action.Button(c, a.tr("ui.page.urlOpen"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Disabled(locked)
+					if open.Clicked() {
+						if err := a.navigatePage(ps.ID, draft.value); err != nil {
+							a.setNoticeErr(err.Error())
+						}
 					}
-				}
+				})
 			})
-		})
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.tr("ui.sync")).FontSize(13).TextColor(tk.TextSecondary)
-			choice.Switch(c, a.syncUIFor(ps), choice.SwitchProps{Size: theme.Small}).Label(a.tr("ui.sync")).Disabled(locked)
-			ui.Row(c).Grow(1)
-			a.iconButton(c, tk, lucide.RefreshCw(), a.tr("ui.reload"), func() { a.reloadPage(ps.ID) }, locked)
-		})
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("ui.sync")).FontSize(13).TextColor(tk.TextSecondary)
+				choice.Switch(c, a.syncUIFor(ps), choice.SwitchProps{Size: theme.Small}).Label(a.tr("ui.sync")).Disabled(locked)
+				ui.Row(c).Grow(1)
+				a.iconButton(c, tk, lucide.RefreshCw(), a.tr("ui.reload"), func() { a.reloadPage(ps.ID) }, locked)
+			})
+		}
 		if ps.Error != nil {
 			ui.Text(c, syncErrorReason(ps.Error.Code, a.currentLang())).FontSize(12).TextColor(tk.Error).Wrap()
 		}
@@ -1094,6 +1357,34 @@ func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, 
 			ui.Text(c, a.tr("ui.network.error", ps.NetworkError)).FontSize(12).TextColor(tk.Warning).Wrap()
 		}
 	})
+}
+
+// pageDetailsToggle renders the chevron that opens a page card's URL and sync
+// controls; the summary line stays the default so long page lists scan fast.
+func (a *app) pageDetailsToggle(c *ui.Context, tk *theme.Tokens, id string, expanded bool) {
+	label := a.tr("ui.page.expand")
+	icon := lucide.ChevronDown()
+	if expanded {
+		label = a.tr("ui.page.collapse")
+		icon = lucide.ChevronUp()
+	}
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary).Shrink(0)
+	if b.Hovered() {
+		b.TextColor(tk.Text).Background(tk.FillTertiary)
+	}
+	b.Children(func() { ui.Icon(c, icon).FontSize(15) })
+	if b.Clicked() {
+		a.togglePageDetails(id)
+	}
+}
+
+func (a *app) togglePageDetails(id string) {
+	if a.pageDetails == nil {
+		a.pageDetails = map[string]bool{}
+	}
+	a.pageDetails[id] = !a.pageDetails[id]
+	a.invalidate()
 }
 
 func (a *app) canvasWidthForID(id string) float32 {
@@ -1259,6 +1550,18 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 				ui.Text(c, label).FontSize(15).Bold().TextColor(tk.TextHeading).Grow(1).MinWidth(0).SingleLine()
 				if activeRec != nil {
 					ui.Text(c, fmt.Sprintf("%.0f × %.0f", activeRec.resW, activeRec.resH)).FontSize(13).TextColor(tk.TextTertiary)
+				}
+			}
+			if (st.Status == "running" || st.Status == "stopping") && !a.verifyView.open && !a.recView.open {
+				// Show the count only when it means something: all settled, or a
+				// real divergence. A paused/failed follower already has the red
+				// error bar, and a neutral count there only contradicts it.
+				ok, total := consistencyCounts(st)
+				switch {
+				case total > 0 && ok == total:
+					display.Tag(c, a.tr("ui.consistency.tag", ok, total), display.TagProps{Color: display.TagSuccess, Size: theme.Small, Round: true})
+				case divergedCount(st) > 0:
+					display.Tag(c, a.tr("ui.consistency.tag", ok, total), display.TagProps{Color: display.TagWarning, Size: theme.Small, Round: true})
 				}
 			}
 			a.recToggleButton(c, tk)
@@ -1693,6 +1996,24 @@ func (a *app) applyPageZoom(view *mygo.WebView, rec *pageRecord, zoom float64) {
 	}
 }
 
+// dangerButton is a full-width, error-colored action (used for stopping a run),
+// deliberately distinct from the filled primary "start" button it replaces.
+func (a *app) dangerButton(c *ui.Context, tk *theme.Tokens, label string, onClick func()) {
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Height(40).Center().Radius(tk.BorderRadius).
+		AlignSelf(ui.Stretch).Background(tk.ErrorFillTertiary).Border(1, tk.Error).
+		TextColor(tk.Error).Cursor(ui.CursorPointer)
+	if b.Hovered() {
+		b.Background(theme.Mix(tk.ErrorFillTertiary, tk.Error, 0.18))
+	}
+	b.Children(func() { ui.Text(c, label).FontSize(14).Bold().TextColor(tk.Error) })
+	if b.Clicked() {
+		onClick()
+	}
+}
+
+// iconButton renders a fixed-size icon-only button with a tooltip and an
+// accessible name (the label is never drawn; see the help text for the same
+// rule). It reports disabled state by dimming and refusing the press.
 func (a *app) iconButton(c *ui.Context, tk *theme.Tokens, svg *ui.SVG, label string, onClick func(), disabled ...bool) {
 	off := len(disabled) > 0 && disabled[0]
 	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(40, 40).Center().
@@ -1740,11 +2061,35 @@ func clickableCard(c *ui.Context, tk *theme.Tokens, label string, active bool, o
 	card := layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined})
 	card.Role(ui.RoleGroup).Label(label).Focusable().Cursor(ui.CursorPointer).OnClick(onClick)
 	if active {
-		card.Border(1, tk.Primary).Background(tk.PrimaryFillTertiary)
+		// A thick left accent reads as "selected"; the previous flat tint read as
+		// "disabled" in the light theme.
+		card.BorderWidth(1, 1, 1, 3).BorderColor(tk.Primary).Background(tk.PrimaryFillTertiary)
 	} else if card.Hovered() {
 		card.Border(1, tk.Border)
 	}
 	return card
+}
+
+func (a *app) helpButton(c *ui.Context, tk *theme.Tokens, id, key string) bool {
+	if a.helpOpen == nil {
+		a.helpOpen = map[string]bool{}
+	}
+	button := ui.ButtonBase(c).Label(a.tr("ui.help")).Tooltip(a.tr("ui.help")).Size(28, 28).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
+	if button.Hovered() {
+		button.TextColor(tk.Primary).Background(tk.FillTertiary)
+	}
+	button.Children(func() { ui.Icon(c, lucide.CircleHelp()).FontSize(15) })
+	if button.Clicked() {
+		a.helpOpen[id] = !a.helpOpen[id]
+	}
+	return a.helpOpen[id]
+}
+
+func (a *app) helpText(c *ui.Context, tk *theme.Tokens, id, key string) {
+	if a.helpOpen[id] {
+		ui.Text(c, a.tr(key)).FontSize(11).TextColor(tk.TextTertiary).Wrap()
+	}
 }
 
 func (a *app) fieldLabel(c *ui.Context, tk *theme.Tokens, s string) {

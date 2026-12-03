@@ -71,6 +71,19 @@ func TestOriginOf(t *testing.T) {
 	}
 }
 
+func TestNewAppStartsWithTwoComparisonPages(t *testing.T) {
+	a := newApp()
+	if len(a.configs) != 2 {
+		t.Fatalf("new app has %d pages, want two required comparison pages", len(a.configs))
+	}
+	if a.professionalMode {
+		t.Fatal("new app should start in simple mode")
+	}
+	if len(a.verifyView.checks) != 1 || a.verifyView.checks[0].Kind != "http" || a.verifyView.checks[0].Operator != "success" {
+		t.Fatalf("default verification check = %+v, want HTTP success", a.verifyView.checks)
+	}
+}
+
 func TestBuildRequestInheritsPrimaryURL(t *testing.T) {
 	a := newApp()
 	a.configs[0].url = "https://example.com"
@@ -80,13 +93,13 @@ func TestBuildRequestInheritsPrimaryURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildRequest: %v", err)
 	}
-	if len(req.pages) != 3 {
-		t.Fatalf("got %d pages, want 3", len(req.pages))
+	if len(req.pages) != 2 {
+		t.Fatalf("got %d pages, want 2", len(req.pages))
 	}
 	if !req.diagnostics {
 		t.Fatal("diagnostics setting not passed to start request")
 	}
-	wantNames := []string{"主页面", "Staging", "页面 3"}
+	wantNames := []string{"主页面", "Staging"}
 	for i, p := range req.pages {
 		if p.url != "https://example.com" {
 			t.Errorf("page %d url = %q, want inherited primary", i, p.url)
@@ -115,6 +128,33 @@ func TestBuildRequestInjection(t *testing.T) {
 	a.configs[0].injectJS = strings.Repeat("x", maxInjectedJSBytes+1)
 	if _, err := a.buildRequest(); err == nil {
 		t.Fatal("oversized injection script was accepted")
+	}
+}
+
+func TestNetworkPresets(t *testing.T) {
+	cfg := &pageConfig{}
+	if got := networkPreset(cfg); got != networkPresetNormal {
+		t.Fatalf("default preset = %q, want %q", got, networkPresetNormal)
+	}
+
+	setNetworkPreset(cfg, networkPresetWeak)
+	if got := networkPreset(cfg); got != networkPresetWeak || cfg.networkLatencyMs != networkWeakLatencyMs || cfg.networkDownloadKbps != networkWeakDownloadKbps || cfg.networkUploadKbps != networkWeakUploadKbps {
+		t.Fatalf("weak preset = %q with %g/%g/%g, want weak 300/400/150", got, cfg.networkLatencyMs, cfg.networkDownloadKbps, cfg.networkUploadKbps)
+	}
+
+	setNetworkPreset(cfg, networkPresetOffline)
+	if got := networkPreset(cfg); got != networkPresetOffline || !cfg.networkOffline || cfg.networkLatencyMs != 0 || cfg.networkDownloadKbps != 0 || cfg.networkUploadKbps != 0 {
+		t.Fatalf("offline preset = %q with conditions %+v", got, cfg)
+	}
+
+	setNetworkPreset(cfg, networkPresetNormal)
+	if got := networkPreset(cfg); got != networkPresetNormal || cfg.networkOffline || cfg.networkLatencyMs != 0 || cfg.networkDownloadKbps != 0 || cfg.networkUploadKbps != 0 {
+		t.Fatalf("normal preset = %q with conditions %+v", got, cfg)
+	}
+
+	cfg.networkDownloadKbps = 100
+	if got := networkPreset(cfg); got != networkPresetCustom {
+		t.Fatalf("custom conditions detected as %q, want %q", got, networkPresetCustom)
 	}
 }
 
@@ -565,5 +605,76 @@ func TestCountdownProgress(t *testing.T) {
 	sec, pct = a.countdownProgress()
 	if sec != 1 || pct != 100 {
 		t.Fatalf("expired countdown = %d/%v, want clamped 1/100", sec, pct)
+	}
+}
+
+// TestDefaultPageName covers the bulk-add naming rule: a leading locale segment
+// keeps generated names short enough to tell apart in cards, slots and
+// screenshot filenames; other paths keep host/path so same-host pages differ.
+func TestDefaultPageName(t *testing.T) {
+	cases := []struct{ url, want string }{
+		{"http://127.0.0.1:8765/ja-jp/index.html", "ja-jp"},
+		{"https://example.com/zh-cn", "zh-cn"},
+		{"https://example.com/en", "en"},
+		{"https://example.com/pt-br/shop", "pt-br"},
+		{"https://example.com/shop/checkout", "example.com/shop/checkout"},
+		{"https://example.com/api", "example.com/api"},
+		{"https://example.com/app", "example.com/app"},
+		{"https://example.com/new", "example.com/new"},
+		{"https://example.com", "example.com"},
+		{"https://example.com/", "example.com"},
+		{"https://example.com/12345", "example.com/12345"},
+		{"not a url", "not a url"},
+	}
+	for _, c := range cases {
+		if got := defaultPageName(c.url); got != c.want {
+			t.Errorf("defaultPageName(%q) = %q, want %q", c.url, got, c.want)
+		}
+	}
+	for seg, want := range map[string]bool{
+		"en": true, "en-us": true, "zh-hant": true, "pt-br": true,
+		"e": false, "english": false, "en-us-x": false, "shop": false,
+		"123": false, "en_us": false, "": false,
+		"api": false, "app": false, "new": false, "qa": false,
+	} {
+		if got := looksLikeLocale(seg); got != want {
+			t.Errorf("looksLikeLocale(%q) = %v, want %v", seg, got, want)
+		}
+	}
+}
+
+// TestConsistencyCounts covers the run-state count: a paused or failed follower
+// must not read as "in sync", or the panel contradicts its own red error bar.
+func TestConsistencyCounts(t *testing.T) {
+	st := appState{Pages: []pageState{
+		{ID: "p1", IsPrimary: true, Status: "ready", SyncOn: true},
+		{ID: "p2", Status: "ready", SyncOn: true},
+		{ID: "p3", Status: "ready", SyncOn: true},
+	}}
+	// The primary anchors the flow and counts, so a two-page task reads 2/2.
+	if ok, total := consistencyCounts(st); ok != 3 || total != 3 {
+		t.Fatalf("all ready = %d/%d, want 3/3", ok, total)
+	}
+	st.Pages[2].Status = "paused"
+	if ok, total := consistencyCounts(st); ok != 2 || total != 3 {
+		t.Fatalf("paused follower = %d/%d, want 2/3", ok, total)
+	}
+	st.Pages[2].Status = "ready"
+	st.Pages[2].Diverged = true
+	if ok, total := consistencyCounts(st); ok != 2 || total != 3 {
+		t.Fatalf("diverged follower = %d/%d, want 2/3", ok, total)
+	}
+	// A follower mid-replay is not settled: leave it out of both numbers rather
+	// than flickering a green count while it catches up.
+	st.Pages[2].Diverged = false
+	st.Pages[2].Syncing = true
+	if ok, total := consistencyCounts(st); ok != 2 || total != 2 {
+		t.Fatalf("syncing follower = %d/%d, want 2/2", ok, total)
+	}
+	st.Pages[2].Syncing = false
+	// A page the user switched off is not part of the flow at all.
+	st.Pages[2].SyncOn = false
+	if ok, total := consistencyCounts(st); ok != 2 || total != 2 {
+		t.Fatalf("sync-off follower = %d/%d, want 2/2", ok, total)
 	}
 }

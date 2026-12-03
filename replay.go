@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,12 +11,55 @@ import (
 	"time"
 )
 
+// errScriptEmpty reports a recording with no replayable operations. Callers
+// localize it, so the internal English string never reaches the panel notice.
+var errScriptEmpty = errors.New("script contains no operations")
+
 // maxScriptBytes bounds a replay script read (~tens of thousands of operations).
 const maxScriptBytes = 10 << 20
 
 // defaultReplayDelay paces replayed operations so navigations and renders can
 // land between steps; callers can override it (0 = as fast as the queues allow).
 const defaultReplayDelay = 500 * time.Millisecond
+
+// submitDedupeWindow bounds how close an op must be to the click that caused it
+// for a captured submit to count as the same user action.
+const submitDedupeWindow = 1500 * time.Millisecond
+
+// dropRedundantSubmits removes the submit half of a click→submit pair. A click
+// on a form's submit control fires both events; replaying both submits the form
+// twice — once on the page the click opened and once on the document that
+// navigation already produced — so a replayed page ends up a step ahead.
+// Scripts recorded before capture dropped the submit still carry both, and this
+// keeps those recordings replayable. A submit with no close click (Enter key,
+// requestSubmit) is left alone.
+//
+// The pair only counts when both operations belong to the same document: each
+// script line carries the URL it was captured on, and event timestamps restart
+// at zero per document, so a click on page A followed by an Enter-submit on
+// page B can otherwise look like a click→submit pair.
+func dropRedundantSubmits(ops []operation, urls []string) []operation {
+	if len(ops) < 2 {
+		return ops
+	}
+	window := float64(submitDedupeWindow.Milliseconds())
+	sameDoc := func(i, j int) bool {
+		if i >= len(urls) || j >= len(urls) {
+			return true
+		}
+		return urls[i] == urls[j]
+	}
+	out := ops[:1]
+	for i := 1; i < len(ops); i++ {
+		if prev := out[len(out)-1]; ops[i].Type == "submit" && prev.Type == "click" && sameDoc(i, i-1) {
+			if delta := ops[i].Timestamp - prev.Timestamp; delta >= 0 && delta <= window {
+				continue
+			}
+		}
+		out = append(out, ops[i])
+	}
+	return out
+}
 
 // loadScript reads a recorded script.jsonl and validates every line up front,
 // so a replay never starts half-parsed. Blank lines are skipped; a malformed
@@ -35,6 +79,7 @@ func loadScript(path string) ([]operation, error) {
 		return nil, fmt.Errorf("script exceeds %d bytes", maxScriptBytes)
 	}
 	var ops []operation
+	var urls []string
 	for i, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -49,11 +94,12 @@ func loadScript(path string) ([]operation, error) {
 			return nil, fmt.Errorf("script line %d: %w", i+1, err)
 		}
 		ops = append(ops, op)
+		urls = append(urls, sl.URL)
 	}
 	if len(ops) == 0 {
-		return nil, fmt.Errorf("script contains no operations")
+		return nil, errScriptEmpty
 	}
-	return ops, nil
+	return dropRedundantSubmits(ops, urls), nil
 }
 
 // replayRun is one in-flight peapod_replay. Fields are guarded by a.mu.
@@ -110,6 +156,9 @@ func replayDelayFromMs(ms *float64) time.Duration {
 func (a *app) startReplay(path string, delay time.Duration) (int, error) {
 	ops, err := loadScript(path)
 	if err != nil {
+		if errors.Is(err, errScriptEmpty) {
+			return 0, fmt.Errorf("%s", a.tr("err.replayEmpty"))
+		}
 		return 0, err
 	}
 	a.mu.Lock()

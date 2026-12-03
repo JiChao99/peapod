@@ -188,6 +188,28 @@ func sameFollowURL(a, b string) bool {
 	return sameURLDocument(ua, ub)
 }
 
+// sameFollowURLNormalized is sameFollowURL with a trailing-slash tolerance: a
+// follower configured as /zh and the primary's mapped /zh/ are the same step,
+// and a site's own 301 slash normalization must not read as divergence.
+func sameFollowURLNormalized(a, b string) bool {
+	if sameFollowURL(a, b) {
+		return true
+	}
+	ua, err := url.Parse(a)
+	if err != nil {
+		return false
+	}
+	ub, err := url.Parse(b)
+	if err != nil {
+		return false
+	}
+	for _, u := range []*url.URL{ua, ub} {
+		u.Path = strings.TrimRight(u.Path, "/")
+		u.RawPath = ""
+	}
+	return sameURLDocument(ua, ub)
+}
+
 // sameURLDocument compares two parsed URLs by scheme, host (case-insensitive),
 // escaped path, fragment and query values.
 func sameURLDocument(ua, ub *url.URL) bool {
