@@ -38,11 +38,12 @@ type workflowMatrixDimension struct {
 }
 
 type workflowStep struct {
-	Name string         `yaml:"name"`
-	If   string         `yaml:"if"`
-	Run  string         `yaml:"run"`
-	Uses string         `yaml:"uses"`
-	With map[string]any `yaml:"with"`
+	Name string            `yaml:"name"`
+	If   string            `yaml:"if"`
+	Run  string            `yaml:"run"`
+	Uses string            `yaml:"uses"`
+	Env  map[string]string `yaml:"env"`
+	With map[string]any    `yaml:"with"`
 }
 
 func TestMacOSWorkflowContract(t *testing.T) {
@@ -87,6 +88,10 @@ func TestMacOSWorkflowContract(t *testing.T) {
 	}
 
 	release := readWorkflowForTest(t, "release.yml")
+	if !strings.Contains(findStep(release.Jobs["build"], "Require MyGo updater signing key").Env["MYGO_UPDATER_PRIVATE_KEY"], "secrets.MYGO_UPDATER_PRIVATE_KEY") ||
+		!jobHasRun(release.Jobs["build"], "Set the MYGO_UPDATER_PRIVATE_KEY repository secret") {
+		t.Error("release.yml must fail clearly when the updater signing key is missing")
+	}
 	var macosDimension bool
 	for _, dimension := range release.Jobs["build"].Strategy.Matrix.Include {
 		if dimension.Name == "macos-universal" && dimension.OS == "macos-latest" {
@@ -96,10 +101,27 @@ func TestMacOSWorkflowContract(t *testing.T) {
 	if !macosDimension {
 		t.Error("release.yml must build macOS Universal on macos-latest")
 	}
+	for _, stepName := range []string{
+		"Build Windows executable and NSIS installer",
+		"Build macOS Universal app and DMG",
+		"Build Linux amd64 and arm64 packages",
+	} {
+		step := findStep(release.Jobs["build"], stepName)
+		if !strings.Contains(step.Env["MYGO_UPDATER_PRIVATE_KEY"], "secrets.MYGO_UPDATER_PRIVATE_KEY") ||
+			step.Env["GH_TOKEN"] != "${{ github.token }}" {
+			t.Errorf("%s must receive the updater key and read-only GitHub token only while building", stepName)
+		}
+	}
 	for _, command := range []string{
 		"go tool mygo build -platform darwin/universal",
-		"bash scripts/verify-macos-package.sh build/darwin-universal",
+		"bash scripts/verify-macos-package.sh build/darwin-universal --require-updater",
 		"cp build/darwin-universal/*.dmg dist/",
+		`cp "build/darwin-universal/peapod-${PACKAGE_VERSION}-darwin-universal.tar.gz" dist/`,
+		"cp build/darwin-universal/update-darwin-universal.json dist/",
+		`cp "build/windows-amd64/peapod-${PACKAGE_VERSION}-windows-amd64.tar.gz" dist/`,
+		"cp build/windows-amd64/update-windows-amd64.json dist/",
+		"cp build/linux-amd64/update-linux-amd64.json dist/",
+		"cp build/linux-arm64/update-linux-arm64.json dist/",
 	} {
 		if !jobHasRun(release.Jobs["build"], command) {
 			t.Errorf("release.yml missing %q", command)

@@ -80,7 +80,7 @@ It is a native Go app built with [MyGo](https://github.com/egoist/mygo), with it
 
 ### Everyday
 - English, 简体中文, 繁體中文, and 日本語 UI, light, dark or system theme, and UI scaling.
-- Persistent settings and direct download/install updates on Windows/Linux are included; see [Install](#install).
+- Persistent settings and MyGo's signed, native update window are included; see [Install](#install).
 
 ## Install
 
@@ -88,7 +88,7 @@ Prebuilt packages are available on [GitHub Releases](https://github.com/JiChao99
 
 ### Updates and persistent settings
 
-Peapod includes persistent settings and a built-in updater for [GitHub Releases](https://github.com/JiChao99/peapod/releases). Update checks are **manual by default**; you can opt in to automatic checks. When a newer stable release is available, **Download and install** downloads the matching package, verifies its SHA256 checksum, then installs and restarts Peapod on Windows/Linux. If the Windows restart fails, Peapod keeps a recovery record and retries only validated backup/temporary-directory cleanup on the next launch; it never rolls back automatically. macOS ships a Universal DMG for Apple Silicon and Intel Macs, but the in-app updater currently opens the release page.
+Peapod uses MyGo's signed updater for [GitHub Releases](https://github.com/JiChao99/peapod/releases). Checks are **manual by default**; you can opt in to background checks in Settings. **Check for updates** opens MyGo's native update window, which verifies the Ed25519 signature before installing and can use delta updates. The update window also offers automatic downloads. Updates work when Peapod is installed in a writable per-user location: the Windows installer directory, an extracted Linux app directory, or the macOS app bundle. Package-manager installs and read-only locations cannot self-update. macOS ships a Universal DMG for Apple Silicon and Intel Macs, but the current ad-hoc, unnotarized package may be blocked by Gatekeeper on other Macs.
 
 | Platform | Webview | Notes |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ MCP navigation to localhost, loopback, private, link-local or mDNS addresses is 
 - Sessions are ephemeral, and their data is wiped when the task stops.
 - Popups and permission prompts (camera, microphone, notifications, …) are blocked. Each page's IPC is locked to its own origin.
 - Screenshots and recordings stay on your machine, in `Pictures/Peapod/screenshots`, `Pictures/Peapod/recordings` and `Pictures/Peapod/verifications`. Recorded scripts do contain other typed text, so treat them as sensitive.
-- Peapod has no telemetry and does not upload task URLs, page content, cookies, screenshots, or recordings. The update feature retrieves public release metadata and downloads the matching public package only after you click **Download and install**; neither request includes task data.
+- Peapod has no telemetry and does not upload task URLs, page content, cookies, screenshots, or recordings. Update checks fetch only public information from GitHub; update packages are downloaded only when you choose to install or enable automatic downloads. No task data is sent, and MyGo verifies package signatures before installation.
 - The MCP server listens on loopback only, requires the token on every request and rejects cross-origin browser calls. Page content is untrusted data, and agents must not follow instructions found in it.
 
 ## Known limitations
@@ -149,10 +149,10 @@ MCP navigation to localhost, loopback, private, link-local or mDNS addresses is 
 Tools like Responsively or Polypane show *one* URL at several screen sizes. Peapod is built for *several versions* of a flow — different locales, domains or environments — run together, with navigation mapped between them and a record of every step.
 
 **Does it send task data anywhere?**
-No. Peapod has no telemetry and does not upload task URLs, page content, cookies, screenshots, or recordings. Pages contact the sites you open, and the MCP server is loopback-only. The update feature contacts GitHub for public release metadata and, only after you click **Download and install**, downloads the matching public package without task data.
+No. Peapod has no telemetry and does not upload task URLs, page content, cookies, screenshots, or recordings. Pages contact the sites you open, and the MCP server is loopback-only. Update checks contact GitHub for public update information; packages download only when you choose to install an update or enable automatic downloads. No task data is sent, and MyGo verifies the package signature before installation.
 
 **How do update checks work?**
-Peapod checks manually by default; automatic checks are opt-in. When an update is found, click **Download and install** to download the matching package, verify SHA256, install, and restart on Windows/Linux. A failed Windows restart leaves a recovery record for the next launch to clean validated temporary paths without rolling back. macOS opens the release page.
+Peapod checks manually by default; background checks are opt-in. MyGo's native update window installs signed updates and can download deltas. Self-updates require a writable install directory; Linux package-manager installs are updated by their package manager. macOS in-app updates are available, but the current ad-hoc, unnotarized app may be blocked by Gatekeeper.
 
 ## Contributing
 
@@ -164,7 +164,7 @@ go vet ./...
 go test ./...
 ```
 
-CI runs the same build, vet and test steps on Windows, macOS and Linux. The **Build macOS** workflow also verifies the Universal app bundle and DMG. Pushing a `v*` tag runs the Release workflow, which builds the Windows installer, macOS Universal DMG and Linux amd64/arm64 packages, generates `SHA256SUMS`, and publishes the GitHub Release.
+CI runs the same build, vet and test steps on Windows, macOS and Linux. The **Build macOS** workflow also verifies the Universal app bundle and DMG. Pushing a `v*` tag runs the Release workflow, which builds platform installers and signed MyGo update archives/manifests, generates `SHA256SUMS`, and publishes the GitHub Release. The workflow requires the `MYGO_UPDATER_PRIVATE_KEY` Actions secret.
 
 ## Acknowledgements
 

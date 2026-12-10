@@ -310,7 +310,6 @@ type app struct {
 	appearanceRetryAt       time.Time
 	pendingTaskDefaults     bool
 	pendingTaskDefaultsMode bool
-	update                  updateState
 	shotName                string // base name for batch screenshots
 	bulkOpen                bool   // URL-list bulk add area expanded; UI-owned like shotName
 	bulkText                string // pasted URL list, one per line; UI-owned like shotName

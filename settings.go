@@ -3,11 +3,15 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 )
 
 const settingsMaxBytes = 64 << 10
@@ -281,6 +285,35 @@ func (a *app) applyPendingTaskDefaults() {
 
 func (a *app) saveSettings() {
 	a.saveSettingsTo(settingsPath())
+	if a.settingsErr != "" {
+		return
+	}
+	mygo.App.SetLocale(mygoLocale(a.defaults.Lang))
+	updater.SetAutomaticChecks(a.defaults.AutoUpdate)
+}
+
+func (a *app) syncAutomaticChecksPreference() {
+	enabled := updater.AutomaticChecks()
+	if enabled == a.defaults.AutoUpdate {
+		return
+	}
+	settings, err := saveAutomaticChecksSetting(settingsPath(), a.defaults, enabled)
+	if err != nil {
+		log.Printf("persist automatic update checks: %v", err)
+		a.settingsErr = fmt.Sprintf("%s: %v", a.tr("err.settingsWrite"), err)
+		a.settingsDraft.AutoUpdate = enabled
+		return
+	}
+	a.defaults = settings
+	a.settingsDraft.AutoUpdate = enabled
+}
+
+func saveAutomaticChecksSetting(path string, settings userSettings, enabled bool) (userSettings, error) {
+	settings.AutoUpdate = enabled
+	if err := writeSettingsTo(path, settings); err != nil {
+		return settings, err
+	}
+	return settings, nil
 }
 
 func (a *app) saveSettingsTo(path string) {

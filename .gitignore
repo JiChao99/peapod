@@ -8,6 +8,8 @@
 *.so
 *.dylib
 *.syso
+mygo-update.key
+mygo-update.pub
 
 # Test / coverage artifacts
 *.test

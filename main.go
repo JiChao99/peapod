@@ -3,11 +3,14 @@ package main
 import (
 	_ "embed"
 	"log"
-	"os"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
+	updaternative "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 )
+
+const appVersion = "0.17.0"
 
 // iconSmallPNG is a simplified bold rendition of the logo for small sizes
 // (taskbar, tray, panel mark). Fine detail (pod ring, dots, leaf) does not
@@ -19,18 +22,20 @@ import (
 var iconSmallPNG []byte
 
 func main() {
-	if handled, code := runUpdateHelper(os.Args[1:]); handled {
-		os.Exit(code)
-	}
 	a := newApp()
 	if err := a.loadSettings(); err != nil {
 		log.Printf("load settings: %v", err)
 		a.settingsErr = a.tr("err.settingsRead") + ": " + err.Error()
 	}
+	mygo.App.SetLanguages("en", "zh-Hans", "zh-Hant", "ja")
+	mygo.App.SetLocale(mygoLocale(a.lang))
 	// The panel is native UI; only guest pages call Go, through Sync.
 	mygo.BindAs("Sync", &SyncService{a})
+	mygo.Use(updaternative.New(updater.Options{DisableAutomaticChecks: true}))
 
 	mygo.App.WhenReady(func() {
+		updater.OnChange(a.syncAutomaticChecksPreference)
+		updater.SetAutomaticChecks(a.defaults.AutoUpdate)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:          "Peapod",
 			Width:          1440,
@@ -48,9 +53,7 @@ func main() {
 		if err := a.startMCP(); err != nil {
 			log.Printf("start mcp: %v", err)
 		}
-		a.recoverWindowsUpdate()
 		a.win.Invalidate()
-		a.autoCheckForUpdates()
 	})
 
 	if err := mygo.App.Run(); err != nil {
