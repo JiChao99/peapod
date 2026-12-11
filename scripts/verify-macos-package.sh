@@ -22,3 +22,17 @@ shopt -s nullglob
 images=("$out"/peapod-*.dmg)
 test "${#images[@]}" -eq 1
 hdiutil verify "${images[0]}"
+
+case "${2:-}" in
+  "")
+    ;;
+  --require-updater)
+    version="$expected_version"
+    test -s "$out/peapod-${version}-darwin-universal.tar.gz"
+    test -s "$out/update-darwin-universal.json"
+    ;;
+  *)
+    echo "unknown option: $2" >&2
+    exit 2
+    ;;
+esac

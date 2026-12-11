@@ -93,7 +93,7 @@ Peapod v0.17.0 可於單一視窗開啟 2–10 個頁面。你在**主頁**上�
 
 ### 更新與設定持久化
 
-Peapod 內建設定持久化與 [GitHub Releases](https://github.com/JiChao99/peapod/releases) 更新器。更新檢查**預設為手動**，也可選擇自動檢查。發現新穩定版後，點擊「下載並安裝」會取得相符的發行包、校驗 SHA256，然後在 Windows/Linux 上安裝並重新啟動 Peapod；Windows 重新啟動失敗時會保留恢復記錄，下次啟動僅重試經過校驗的備份/暫存目錄清理，不會自動回滾。macOS 已提供同時支援 Apple Silicon 與 Intel Mac 的 Universal DMG，但應用程式內更新暫時仍會開啟發行頁。
+Peapod 使用 MyGo 的 [GitHub Releases](https://github.com/JiChao99/peapod/releases) 簽章更新器。更新檢查**預設為手動**；可在設定中開啟背景自動檢查。「檢查更新」會開啟 MyGo 原生更新視窗，安裝前驗證 Ed25519 簽章，並支援差分更新；視窗也可選擇自動下載。應用程式必須安裝在使用者可寫入的位置才能自我更新：Windows 使用者安裝目錄、Linux 解壓後的應用程式目錄或 macOS app bundle。套件管理器安裝和唯讀目錄無法自我更新。macOS 提供 Universal DMG，但目前使用 ad-hoc 簽署且未公證，在其他 Mac 上可能遭 Gatekeeper 封鎖。
 
 | 平台 | WebView | 說明 |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ MCP 導覽到 localhost、回環、私網、鏈路本機或 mDNS 位址時，預
 - 工作階段都是暫時的，任務停止時資料即被清除。
 - 彈出視窗與權限請求（攝影機、麥克風、通知等）會被封鎖；每頁的 IPC 只對自己的 origin 開放。
 - 截圖與錄製只留在本機，分別位於 `Pictures/Peapod/screenshots`、`Pictures/Peapod/recordings` 與 `Pictures/Peapod/verifications`（Windows 上即「圖片」資料夾）。錄製腳本包含其他輸入文字，請視為敏感檔案。
-- Peapod 沒有遙測，不會上傳任務 URL、頁面內容、Cookie、截圖或錄製檔案。更新功能只取得公開發行元資料；只有點擊「下載並安裝」後才會下載相符公開套件，兩種請求都不包含任務資料。
+- Peapod 沒有遙測，不會上傳任務 URL、頁面內容、Cookie、截圖或錄製檔案。更新檢查只會從 GitHub 取得公開發行資訊；只有選擇安裝更新或啟用自動下載時才會下載更新套件，不會傳送任務資料。MyGo 會在安裝前驗證更新簽章。
 - MCP 伺服器只監聽本機迴環位址，每個請求都必須帶 token，並拒絕瀏覽器發出的跨源請求。頁面內容屬於不可信資料，agent 不應執行其中夾帶的指令。
 
 ## 已知限制
@@ -154,10 +154,10 @@ MCP 導覽到 localhost、回環、私網、鏈路本機或 mDNS 位址時，預
 Responsively、Polypane 這類工具是把*同一個* URL 以多種螢幕尺寸顯示。Peapod 面向同一條流程的*多個版本*（不同語言、網域或環境）同時執行：自動在它們之間對應導覽，並記錄每一步。
 
 **它會把任務資料傳到別處嗎？**
-不會。Peapod 沒有遙測，不會上傳任務 URL、頁面內容、Cookie、截圖或錄製檔案。頁面會聯絡你開啟的網站，MCP 伺服器也只允許本機存取。更新功能只向 GitHub 取得公開發行元資料；只有點擊「下載並安裝」後，才會下載不含任務資料的相符公開套件。
+不會。Peapod 沒有遙測，不會上傳任務 URL、頁面內容、Cookie、截圖或錄製檔案。頁面會聯絡你開啟的網站，MCP 伺服器也只允許本機存取。更新檢查只向 GitHub 取得公開更新資訊；只有選擇安裝或啟用自動下載時才會下載更新包，不會傳送任務資料，MyGo 會在安裝前驗證更新簽章。
 
 **更新檢查如何運作？**
-Peapod 預設手動檢查，自動檢查需主動開啟。發現更新後點擊「下載並安裝」，會下載相符套件、校驗 SHA256，並在 Windows/Linux 上安裝重新啟動；Windows 重新啟動失敗後，下次啟動會清理經過校驗的暫存路徑，但不會自動回滾。macOS 暫開啟發行頁。
+Peapod 預設手動檢查，背景檢查需主動開啟。MyGo 原生更新視窗負責安裝簽章更新，並可下載差分包。自我更新要求安裝目錄可寫入；Linux 套件管理器安裝應由套件管理器更新。macOS 應用程式內更新已接入，但目前 ad-hoc、未公證的應用在其他 Mac 上仍可能遭 Gatekeeper 封鎖。
 
 ## 參與貢獻
 
@@ -169,7 +169,7 @@ go vet ./...
 go test ./...
 ```
 
-CI 會在 Windows、macOS 與 Linux 上執行相同的建置、vet 與測試步驟；**Build macOS** 工作流程還會驗證 Universal app bundle 與 DMG。推送 `v*` tag 後，Release 工作流程會建置 Windows 安裝套件、macOS Universal DMG 與 Linux amd64/arm64 套件、產生 `SHA256SUMS` 並發布 GitHub Release。
+CI 會在 Windows、macOS 與 Linux 上執行相同的建置、vet 與測試步驟；**Build macOS** 工作流程還會驗證 Universal app bundle 與 DMG。推送 `v*` tag 後，Release 工作流程會建置各平台安裝套件和 MyGo 簽章更新歸檔/清單、產生 `SHA256SUMS` 並發布 GitHub Release。工作流程需要 Actions Secret `MYGO_UPDATER_PRIVATE_KEY`。
 
 ## 致謝
 

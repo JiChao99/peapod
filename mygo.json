@@ -7,5 +7,9 @@
   "out": "build",
   "copyright": "© 2026 Alec.Ji",
   "publisher": "Alec.Ji",
-  "license": "MIT"
+  "license": "MIT",
+  "updates": {
+    "publicKey": "u2pQ3kWdpJi6Hul2IAAHtK6rbaInO8sBGHymjtuNFCU=",
+    "github": "JiChao99/peapod"
+  }
 }

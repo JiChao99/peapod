@@ -58,6 +58,26 @@ func TestNormalizeLang(t *testing.T) {
 	}
 }
 
+func TestMygoLocale(t *testing.T) {
+	cases := []struct {
+		lang, want string
+	}{
+		{"en", "en"},
+		{"zh", "zh-Hans"},
+		{"zh-CN", "zh-Hans"},
+		{"zh-Hant", "zh-Hant"},
+		{"zh-TW", "zh-Hant"},
+		{"ja", "ja"},
+		{"ja-JP", "ja"},
+		{"fr", "en"},
+	}
+	for _, c := range cases {
+		if got := mygoLocale(c.lang); got != c.want {
+			t.Errorf("mygoLocale(%q) = %q, want %q", c.lang, got, c.want)
+		}
+	}
+}
+
 func TestCatalogTranslations(t *testing.T) {
 	cases := []struct {
 		lang, key string

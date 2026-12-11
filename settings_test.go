@@ -64,6 +64,26 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSaveAutomaticChecksSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "Peapod", "settings.json")
+	initial := normalizeSettings(userSettings{Lang: "ja", Theme: "dark", AutoUpdate: true})
+
+	got, err := saveAutomaticChecksSetting(path, initial, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AutoUpdate || got.Lang != initial.Lang || got.Theme != initial.Theme {
+		t.Fatalf("updated settings = %+v", got)
+	}
+	persisted, err := readSettingsFrom(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted != got {
+		t.Fatalf("persisted settings = %+v, want %+v", persisted, got)
+	}
+}
+
 func TestReadSettingsRejectsOversizeFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	if err := os.WriteFile(path, make([]byte, settingsMaxBytes+1), 0o600); err != nil {

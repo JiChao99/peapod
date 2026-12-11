@@ -80,7 +80,7 @@ Peapod v0.17.0 在一个窗口里同时打开 2–10 个页面。你在**主页�
 
 ### 日常体验
 - 英语、简体中文、繁體中文和日语界面，浅色、深色或跟随系统主题，支持界面缩放。
-- 现已提供持久化设置，并支持 Windows/Linux 应用内下载安装更新，详见[安装](#安装)。
+- 现已提供持久化设置和 MyGo 签名原生更新窗口，详见[安装](#安装)。
 
 ## 安装
 
@@ -88,7 +88,7 @@ Peapod v0.17.0 在一个窗口里同时打开 2–10 个页面。你在**主页�
 
 ### 更新与持久化设置
 
-Peapod 内置持久化设置和面向 [GitHub Releases](https://github.com/JiChao99/peapod/releases) 的更新器。更新检查**默认手动执行**，也可主动开启自动检查。发现新稳定版后，点击“下载并安装”会下载匹配的发布包、校验 SHA256，然后在 Windows/Linux 上安装并重启 Peapod；Windows 重启失败时会保留恢复记录，下次启动仅重试经过校验的备份/临时目录清理，不会自动回滚。macOS 已提供同时支持 Apple Silicon 与 Intel Mac 的 Universal DMG，但应用内更新暂时仍会打开发布页。
+Peapod 使用 MyGo 的 [GitHub Releases](https://github.com/JiChao99/peapod/releases) 签名更新器。更新检查**默认手动执行**；可在设置中开启后台自动检查。“检查更新”会打开 MyGo 原生更新窗口，安装前验证 Ed25519 签名，并支持差分更新；窗口也可选择自动下载。应用必须安装在用户可写位置才能自更新：Windows 用户安装目录、Linux 解压后的应用目录或 macOS 应用包。包管理器安装和只读目录不能自更新。macOS 仍提供 Universal DMG，但当前使用 ad-hoc 签名且未公证，在其他 Mac 上可能被 Gatekeeper 拦截。
 
 | 平台 | Webview | 说明 |
 | --- | --- | --- |
@@ -129,7 +129,7 @@ MCP 导航到 localhost、回环、私网、链路本地或 mDNS 地址时，默
 - 会话都是临时的，任务停止时数据即被清除。
 - 弹窗和权限请求（摄像头、麦克风、通知等）一律拦截；每个页面的 IPC 只对它自己的 origin 开放。
 - 截图和录制只保存在本机：分别位于用户主目录下的 `Pictures/Peapod/screenshots`、`Pictures/Peapod/recordings` 和 `Pictures/Peapod/verifications`（Windows 上即“图片”文件夹）。录制脚本里会包含其他输入过的文本，请当作敏感文件处理。
-- Peapod 没有遥测，不会上传任务 URL、页面内容、Cookie、截图或录制文件。更新功能只获取公开发布元数据；只有点击“下载并安装”后才会下载对应公开安装包，两种请求都不包含任务数据。
+- Peapod 没有遥测，不会上传任务 URL、页面内容、Cookie、截图或录制文件。更新检查只向 GitHub 请求公开更新信息；只有选择安装或启用自动下载时才下载更新包，不会发送任务数据，MyGo 会在安装前验证更新签名。
 - MCP 服务只监听本机回环地址，每个请求都必须带 token，并拒绝浏览器发起的跨源请求。页面内容属于不可信数据，agent 不应执行其中夹带的指令。
 
 ## 已知限制
@@ -149,10 +149,10 @@ MCP 导航到 localhost、回环、私网、链路本地或 mDNS 地址时，默
 Responsively、Polypane 这类工具是把*同一个* URL 按多种屏幕尺寸展示。Peapod 面向的是同一条流程的*多个版本*（不同语言、域名或环境）同时运行：自动在它们之间对应导航，并记录下每一步。
 
 **会把任务数据发到别处吗？**
-不会。Peapod 没有遥测，不会上传任务 URL、页面内容、Cookie、截图或录制文件。页面会访问你打开的站点，MCP 服务也只监听本机回环地址。更新功能只向 GitHub 获取公开发布元数据；只有点击“下载并安装”后，才会下载不含任务数据的对应公开安装包。
+不会。Peapod 没有遥测，不会上传任务 URL、页面内容、Cookie、截图或录制文件。页面会访问你打开的站点，MCP 服务也只监听本机回环地址。更新检查只向 GitHub 请求公开更新信息；只有选择安装或启用自动下载时才下载更新包，不会发送任务数据，MyGo 会在安装前验证更新签名。
 
 **更新检查如何工作？**
-Peapod 默认手动检查，自动检查需主动开启。发现更新后点击“下载并安装”，会下载匹配包、校验 SHA256，并在 Windows/Linux 上安装重启；Windows 重启失败后，下次启动会清理经过校验的临时路径，但不会自动回滚。macOS 暂打开发布页。
+Peapod 默认手动检查，后台检查需主动开启。MyGo 原生更新窗口负责安装签名更新，并可下载差分包。自更新要求安装目录可写；Linux 包管理器安装应由包管理器更新。macOS 应用内更新已接入，但当前 ad-hoc、未公证的应用在其他 Mac 上仍可能被 Gatekeeper 拦截。
 
 ## 参与贡献
 
@@ -164,7 +164,7 @@ go vet ./...
 go test ./...
 ```
 
-CI 会在 Windows、macOS 和 Linux 上运行相同的构建、vet 和测试步骤；**Build macOS** 工作流还会校验 Universal app bundle 与 DMG。推送 `v*` tag 后，Release 工作流会构建 Windows 安装包、macOS Universal DMG 和 Linux amd64/arm64 包，生成 `SHA256SUMS` 并发布 GitHub Release。
+CI 会在 Windows、macOS 和 Linux 上运行相同的构建、vet 和测试步骤；**Build macOS** 工作流还会校验 Universal app bundle 与 DMG。推送 `v*` tag 后，Release 工作流会构建各平台安装包和 MyGo 签名更新归档/清单，生成 `SHA256SUMS` 并发布 GitHub Release。工作流需要 Actions Secret `MYGO_UPDATER_PRIVATE_KEY`。
 
 ## 致谢
 
