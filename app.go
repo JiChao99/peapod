@@ -257,7 +257,34 @@ type app struct {
 	configScroll ui.ScrollState
 	canvasWidths map[string]float64
 	canvasPos    map[string][2]float64
+	// canvasStack is the free-canvas paint order, bottom to top. The page
+	// being dragged or selected moves to the end so overlapping pages never
+	// depend on creation order.
+	canvasStack  []string
 	canvasScroll ui.ScrollState
+	// canvasViewW/H are the last main-thread stage viewport dimensions used to
+	// choose readable default page widths that fit the visible canvas.
+	canvasViewW, canvasViewH float64
+	// pendingCanvasLayout is a profile's saved free-canvas arrangement applied
+	// when the next task's pages are created; lastCanvasLayout preserves the
+	// previous task's arrangement so saving a profile after stopping keeps it.
+	pendingCanvasLayout []profileCanvasLayout
+	lastCanvasLayout    []profileCanvasLayout
+	recents             []recentTask
+	pendingRecent       *recentTask
+	// Runtime flow timeline (flow.go), guarded by mu for steps/seq.
+	flowSteps     []flowStep
+	flowSeq       int
+	flowView      flowTimelineView
+	evidenceView  evidenceView
+	diffView      pageDiffView
+	diffSnapshots []pageDiffSnapshot
+	diffShots     map[string][]byte
+	diffBusy      bool
+	diffTaskID    string
+	diffErr       string
+	mcpLog        []mcpLogEntry
+	mcpLogOpen    bool
 	// stageStopped distinguishes "never run" from "run and stopped" for the
 	// stage's empty-state copy. Main-thread only.
 	stageStopped bool
@@ -379,6 +406,7 @@ func newApp() *app {
 	}
 	a.langVal.Store(a.lang)
 	a.profiles = listProfiles()
+	a.recents = loadRecentTasks()
 	return a
 }
 
@@ -626,9 +654,9 @@ func (a *app) addPage() {
 	})
 }
 
-// removePage drops a setup row, keeping at least two and never the primary.
+// removePage drops a setup row, keeping at least one page and never the primary.
 func (a *app) removePage(id string) {
-	if len(a.configs) <= 2 {
+	if len(a.configs) <= 1 {
 		return
 	}
 	for i, cfg := range a.configs {
@@ -757,10 +785,30 @@ func (a *app) uniquePageName(name string) string {
 	return name
 }
 
-// bulkAddURLs appends one setup row per URL line, all or nothing: every line
-// must validate and the total must stay within the ten-page cap. Generated
-// rows inherit the preset resolution and are named host/path, with a numeric
-// suffix when a name would repeat, so same-host variants stay tellable apart.
+// configsAreBlankDefaults reports whether the setup form still holds only the
+// untouched default rows. Pasting a URL list replaces those instead of leaving
+// empty rows behind, which makes a paste immediately become the page group.
+func (a *app) configsAreBlankDefaults() bool {
+	if len(a.configs) == 0 {
+		return true
+	}
+	for _, cfg := range a.configs {
+		if strings.TrimSpace(cfg.name) != "" || strings.TrimSpace(cfg.url) != "" ||
+			strings.TrimSpace(cfg.vars) != "" || strings.TrimSpace(cfg.injectJS) != "" ||
+			cfg.networkOffline || cfg.networkLatencyMs != 0 || cfg.networkDownloadKbps != 0 || cfg.networkUploadKbps != 0 ||
+			cfg.networkPreset != "" && cfg.networkPreset != networkPresetNormal ||
+			cfg.resW != a.resW || cfg.resH != a.resH {
+			return false
+		}
+	}
+	return true
+}
+
+// bulkAddURLs turns pasted URL lines into setup rows, all or nothing: every
+// line must validate and the total must stay within the ten-page cap. Blank
+// default rows are replaced; otherwise the new rows append. Generated rows
+// inherit the preset resolution and are named by locale code or host/path,
+// with a numeric suffix when a name would repeat.
 func (a *app) bulkAddURLs(raw string) (int, error) {
 	if a.templateMode() {
 		return 0, fmt.Errorf("%s", a.tr("err.bulkPlain"))
@@ -769,13 +817,21 @@ func (a *app) bulkAddURLs(raw string) (int, error) {
 	if len(lines) == 0 {
 		return 0, fmt.Errorf("%s", a.tr("err.bulkEmpty"))
 	}
-	if len(a.configs)+len(lines) > 10 {
-		return 0, fmt.Errorf("%s", a.tr("err.bulkTooMany", len(lines), len(a.configs)))
+	replace := a.configsAreBlankDefaults()
+	existing := len(a.configs)
+	if replace {
+		existing = 0
+	}
+	if existing+len(lines) > 10 {
+		return 0, fmt.Errorf("%s", a.tr("err.bulkTooMany", len(lines), existing))
 	}
 	for i, line := range lines {
 		if err := a.validateURL(line); err != nil {
 			return 0, fmt.Errorf("%s", a.tr("err.bulkURL", i+1, err.Error()))
 		}
+	}
+	if replace {
+		a.configs = nil
 	}
 	for _, line := range lines {
 		a.configSeq++
@@ -798,7 +854,7 @@ func (a *app) bulkAddURLs(raw string) (int, error) {
 func (a *app) buildRequest() (startRequest, error) {
 	a.fieldErr = map[string]string{}
 	a.scrollErrField = ""
-	if len(a.configs) < 2 || len(a.configs) > 10 {
+	if len(a.configs) < 1 || len(a.configs) > 10 {
 		return startRequest{}, fmt.Errorf("%s", a.tr("err.pageCount"))
 	}
 	tmpl := strings.TrimSpace(a.template)
@@ -945,6 +1001,8 @@ func (a *app) launch(req startRequest) error {
 	a.message = ""
 	a.clearNoticeLocked()
 	a.verification = nil
+	recent := recentTaskFromRequest(req)
+	a.pendingRecent = &recent
 	a.cancel = make(chan struct{})
 	cancel := a.cancel
 	taskID := a.taskID
@@ -1001,6 +1059,9 @@ func (a *app) setActive(id string) {
 	a.mu.Lock()
 	if p := a.pages[id]; p != nil && !p.closed {
 		a.activeID = id
+		if a.taskViewMode == "free" {
+			a.bringCanvasPageToFrontLocked(id)
+		}
 	}
 	a.mu.Unlock()
 	a.invalidate()
@@ -1690,8 +1751,12 @@ func (a *app) attachHandlers(p *pageRecord) {
 		var navWarning navigationWarning
 		view := p.view
 		if !p.closed {
+			prevURL := p.url
 			p.url = u
 			a.markNavCommittedLocked(p, u)
+			if p.isPrimary && !sameDocumentURL(prevURL, u) {
+				a.recordFlowNavigationLocked(u)
+			}
 			warning, warned = a.updatePageNavigationWarningsLocked(p, u)
 			select {
 			case p.navSignal <- struct{}{}:
@@ -1732,6 +1797,11 @@ func (a *app) attachHandlers(p *pageRecord) {
 // cleanup clears each page's session data and destroys its view. A failure
 // leaves the task in cleanup-error, which blocks new tasks.
 func (a *app) cleanup(pages []*pageRecord, lang string) {
+	a.mu.Lock()
+	if len(a.order) > 0 {
+		a.lastCanvasLayout = a.canvasLayoutsLocked()
+	}
+	a.mu.Unlock()
 	var failed bool
 	for _, p := range pages {
 		a.mu.Lock()

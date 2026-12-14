@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Peapod 截图对比效果示意</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; width: 1440px; height: 900px; overflow: hidden; font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; background: #eef2ec; color: #23312a; }
+  .window { display: flex; flex-direction: column; width: 100%; height: 100%; background: #f6f8f4; }
+  .titlebar { height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: #fff; border-bottom: 1px solid #dce5dc; font-size: 14px; font-weight: 700; }
+  .logo { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #44b76b, #2d8f53); }
+  .titlebar .spacer { flex: 1; }
+  .pill { font-size: 12px; font-weight: 500; padding: 4px 10px; border: 1px solid #d5e1d6; border-radius: 8px; color: #5f7265; background: #f8faf7; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .panel { width: 320px; background: #fff; border-right: 1px solid #dce5dc; padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .panel h3 { margin: 0; font-size: 13px; color: #6d8071; font-weight: 600; }
+  .card { border: 1px solid #dce5dc; border-radius: 12px; padding: 12px; background: #f8faf7; }
+  .card strong { font-size: 14px; display: block; margin-bottom: 6px; }
+  .card p { margin: 0; font-size: 12px; color: #718377; line-height: 1.5; }
+  .page-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid #dce5dc; border-radius: 11px; background: #fff; font-size: 13px; }
+  .page-row.active { border-color: #4caf72; background: #eef8f1; box-shadow: inset 3px 0 0 #3ea463; }
+  .tag { font-size: 11px; background: #e5f3e9; color: #2d8550; padding: 2px 8px; border-radius: 999px; }
+  .stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .toolbar { height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: #fff; border-bottom: 1px solid #dce5dc; }
+  .toolbar .title { font-size: 15px; font-weight: 700; flex: 1; }
+  .btn { font-size: 12px; padding: 7px 12px; border-radius: 8px; border: 1px solid #d5e1d6; background: #fff; color: #3c5144; font-weight: 600; }
+  .btn.primary { background: #3f9d62; border-color: #3f9d62; color: #fff; }
+  .workspace { flex: 1; min-height: 0; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .compare-head { display: flex; align-items: center; gap: 12px; }
+  .tabs { display: flex; gap: 4px; padding: 4px; background: #e8eee8; border-radius: 10px; }
+  .tab { font-size: 12px; padding: 5px 12px; border-radius: 7px; color: #65786b; }
+  .tab.active { background: #fff; color: #243a2c; font-weight: 700; box-shadow: 0 1px 2px rgba(20,50,30,.12); }
+  .summary { margin-left: auto; font-size: 12px; color: #51675a; }
+  .diff-badge { color: #a15b00; background: #fff3df; border: 1px solid #f1d5a6; padding: 4px 10px; border-radius: 999px; font-weight: 600; }
+  .compare { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .shot-card { background: #fff; border: 1px solid #dce5dc; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+  .shot-head { height: 42px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #e7eee7; font-size: 12px; color: #42574a; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #b0bfb4; }
+  .shot { flex: 1; position: relative; overflow: hidden; background: #f8faf8; }
+  .mock-page { position: absolute; inset: 18px 22px; background: #fff; border: 1px solid #e1e9e1; border-radius: 8px; overflow: hidden; font-size: 11px; color: #263b2d; }
+  .mock-nav { height: 30px; border-bottom: 1px solid #e8efe8; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: #53695b; font-size: 10px; }
+  .mock-hero { height: 86px; margin: 12px; border-radius: 8px; background: linear-gradient(120deg, #dff2e4, #f4f7ec); padding: 14px; }
+  .mock-hero b { display: block; font-size: 16px; margin-bottom: 5px; }
+  .mock-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 12px; }
+  .mock-item { height: 62px; border-radius: 7px; background: #f2f6f1; border: 1px solid #e4ece4; padding: 8px; color: #5a6e60; }
+  .mock-item b { display: block; font-size: 10px; color: #2c4635; margin-bottom: 4px; }
+  .highlight { position: absolute; border: 2px solid #e5484d; background: rgba(229,72,77,.12); border-radius: 4px; }
+  .highlight::after { content: attr(data-label); position: absolute; left: -2px; top: -23px; background: #e5484d; color: #fff; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px 4px 4px 0; white-space: nowrap; }
+  .highlight.ok { border-color: #e5a23a; background: rgba(229,162,58,.13); }
+  .highlight.ok::after { background: #e5a23a; }
+  .footer-note { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #6c7f72; }
+  .legend { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; background: rgba(229,72,77,.25); border: 1px solid #e5484d; }
+  .swatch.y { background: rgba(229,162,58,.25); border-color: #e5a23a; }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="titlebar">
+    <div class="logo"></div><strong>Peapod</strong>
+    <div class="spacer"></div>
+    <span class="pill">自由画布</span><span class="pill">125%</span><span class="pill">简体中文</span>
+  </div>
+  <div class="body">
+    <aside class="panel">
+      <h3>运行中的页面</h3>
+      <div class="page-row active"><span class="tag">主</span><span>en-us</span><span style="margin-left:auto;color:#5e8d6e">● 已就绪</span></div>
+      <div class="page-row"><span class="tag">跟</span><span>zh-cn</span><span style="margin-left:auto;color:#5e8d6e">● 已就绪</span></div>
+      <div class="page-row"><span class="tag">跟</span><span>ja-jp</span><span style="margin-left:auto;color:#5e8d6e">● 已就绪</span></div>
+      <h3 style="margin-top:8px">证据</h3>
+      <div class="card"><strong>截图对比</strong><p>同一流程、两次截图，按页面并排检查差异。失败或变化的区域会被框出，并保留原始 PNG。</p></div>
+      <div class="card"><strong>本次对比</strong><p>基准：2026-12-10 14:20:08 · 当前：2026-12-13 09:44:12<br>页面：en-us、zh-cn、ja-jp</p></div>
+    </aside>
+    <main class="stage">
+      <div class="toolbar">
+        <div class="title">截图对比 · en-us / checkout</div>
+        <div class="btn">上一张</div><div class="btn">下一张</div>
+        <div class="btn primary">导出对比报告</div>
+      </div>
+      <div class="workspace">
+        <div class="compare-head">
+          <div class="tabs"><div class="tab active">并排</div><div class="tab">差异叠加</div><div class="tab">滑动对比</div></div>
+          <div class="summary"><span class="diff-badge">2 处变化 · 1.8% 像素差异</span> &nbsp; 基准 14:20:08 → 当前 09:44:12</div>
+        </div>
+        <div class="compare">
+          <div class="shot-card">
+            <div class="shot-head"><span class="dot"></span>基准快照 <span style="margin-left:auto;color:#899a8f">1280 × 800 · 14:20:08</span></div>
+            <div class="shot">
+              <div class="mock-page">
+                <div class="mock-nav"><b>Acme Store</b><span>首页</span><span>购物车</span><span>账户</span></div>
+                <div class="mock-hero"><b>Order confirmed</b><span>Thanks for your purchase · Total $10.99</span></div>
+                <div class="mock-grid">
+                  <div class="mock-item"><b>Shipping</b>2–3 business days</div>
+                  <div class="mock-item"><b>Payment</b>Visa •••• 4242</div>
+                  <div class="mock-item"><b>Support</b>24/7 chat</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="shot-card">
+            <div class="shot-head"><span class="dot" style="background:#4ca86b"></span>当前快照 <span style="margin-left:auto;color:#899a8f">1280 × 800 · 09:44:12</span></div>
+            <div class="shot">
+              <div class="mock-page">
+                <div class="mock-nav"><b>Acme Store</b><span>首页</span><span>购物车</span><span>账户</span></div>
+                <div class="mock-hero"><b>Order confirmed</b><span>Thanks for your purchase · Total $12.99</span></div>
+                <div class="mock-grid">
+                  <div class="mock-item"><b>Shipping</b>2–3 business days</div>
+                  <div class="mock-item"><b>Payment</b>Visa •••• 4242</div>
+                  <div class="mock-item"><b>Support</b>24/7 chat</div>
+                </div>
+                <div class="highlight" data-label="文本变化" style="left:136px;top:123px;width:62px;height:15px;"></div>
+                <div class="highlight ok" data-label="布局偏移" style="right:12px;bottom:32px;width:88px;height:42px;"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="footer-note">
+          <span class="legend"><span class="swatch"></span>内容变化</span>
+          <span class="legend"><span class="swatch y"></span>位置/尺寸变化</span>
+          <span style="margin-left:auto">点击差异项可定位到对应页面与区域 · 对比快照保存在图片/Peapod/comparisons</span>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

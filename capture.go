@@ -176,7 +176,9 @@ func (a *app) screenshotCanvas() {
 	}
 	a.shotBusy = true
 	items := make([]canvasShotItem, 0, len(a.order))
-	for _, id := range a.order {
+	// Paint in the canvas stacking order so overlapping pages in canvas.png
+	// match what the user arranged on screen.
+	for _, id := range a.canvasPaintOrderLocked() {
 		p := a.pages[id]
 		if p == nil || p.closed {
 			continue

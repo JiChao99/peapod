@@ -17,7 +17,7 @@ import (
 )
 
 // mcpInstructions is sent to clients at initialization.
-const mcpInstructions = `Peapod mirrors one primary web page onto 2-10 follower pages.
+const mcpInstructions = `Peapod mirrors one primary web page onto 1-10 pages.
 Use peapod_status to inspect the task and pages, peapod_start to open pages,
 peapod_navigate to move the primary (followers follow via navigation follow),
 peapod_send_operation to replay a click/input/scroll on followers, peapod_screenshot
@@ -169,7 +169,7 @@ type mcpPage struct {
 }
 
 type startIn struct {
-	Pages        []mcpPage `json:"pages" jsonschema:"2-10 pages; the first is the primary."`
+	Pages        []mcpPage `json:"pages" jsonschema:"1-10 pages; the first is the primary."`
 	Template     string    `json:"template,omitempty" jsonschema:"Optional shared URL template with {placeholders}; empty = plain URLs."`
 	ShareStorage bool      `json:"shareStorage,omitempty" jsonschema:"Share cookies & cache across pages."`
 	PrimaryOnly  bool      `json:"primaryOnly,omitempty" jsonschema:"Block manual interaction on follower pages; host replay still runs."`
@@ -269,31 +269,42 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 			return mcpJSON(a.snapshot()), nil, nil
 		})
 
-	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_start", Description: "Open 2-10 pages and start mirroring. Returns once starting; poll peapod_status until running."},
+	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_start", Description: "Open 1-10 pages and start mirroring. Returns once starting; poll peapod_status until running."},
 		func(_ context.Context, _ *sdk.CallToolRequest, in startIn) (*sdk.CallToolResult, any, error) {
 			req, err := a.resolveMCPRequest(in)
 			if err != nil {
+				a.recordMCPCall("peapod_start", err.Error(), false)
 				return mcpErr(err), nil, nil
 			}
 			if err := a.launch(req); err != nil {
+				a.recordMCPCall("peapod_start", err.Error(), false)
 				return mcpErr(err), nil, nil
 			}
+			summary := fmt.Sprintf("%d pages · %s", len(req.pages), req.viewMode)
+			if len(req.pages) > 0 {
+				summary = fmt.Sprintf("%d pages · %s · %s", len(req.pages), req.viewMode, req.pages[0].url)
+			}
+			a.recordMCPCall("peapod_start", summary, true)
 			return mcpJSON(a.mcpStartResultFor(req)), nil, nil
 		})
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_stop", Description: "Stop the task, destroy every page and wipe its session data."},
 		func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, any, error) {
 			if err := a.stopTask(); err != nil {
+				a.recordMCPCall("peapod_stop", err.Error(), false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_stop", "stopping", true)
 			return mcpJSON(map[string]string{"status": "stopping"}), nil, nil
 		})
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_navigate", Description: "Load a URL on a page (default primary). Followers follow a primary move via navigation follow."},
 		func(_ context.Context, _ *sdk.CallToolRequest, in navigateIn) (*sdk.CallToolResult, any, error) {
 			if err := a.navigatePage(in.PageID, in.URL); err != nil {
+				a.recordMCPCall("peapod_navigate", in.URL, false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_navigate", a.mcpPageLabel(in.PageID)+" → "+in.URL, true)
 			return mcpJSON(a.mcpNavigateResultFor(in.URL)), nil, nil
 		})
 
@@ -307,17 +318,22 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 			_, ok := a.pages[id]
 			a.mu.Unlock()
 			if !ok {
+				a.recordMCPCall("peapod_reload", "unknown page "+id, false)
 				return mcpErr(fmt.Errorf("unknown page %q", id)), nil, nil
 			}
+			label := a.mcpPageLabel(id)
 			a.reloadPage(id)
+			a.recordMCPCall("peapod_reload", label, true)
 			return mcpJSON(map[string]string{"ok": "true"}), nil, nil
 		})
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_set_sync", Description: "Enable or disable replay onto one follower."},
 		func(_ context.Context, _ *sdk.CallToolRequest, in setSyncIn) (*sdk.CallToolResult, any, error) {
 			if err := a.setSync(in.PageID, in.On); err != nil {
+				a.recordMCPCall("peapod_set_sync", in.PageID, false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_set_sync", fmt.Sprintf("%s = %v", a.mcpPageLabel(in.PageID), in.On), true)
 			return mcpJSON(map[string]string{"ok": "true"}), nil, nil
 		})
 
@@ -325,23 +341,29 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 		func(_ context.Context, _ *sdk.CallToolRequest, in sendOpIn) (*sdk.CallToolResult, any, error) {
 			op, err := in.Operation.toOperation()
 			if err != nil {
+				a.recordMCPCall("peapod_send_operation", err.Error(), false)
 				return mcpErr(err), nil, nil
 			}
 			if err := a.hostCapture(op); err != nil {
+				a.recordMCPCall("peapod_send_operation", op.Type+" "+op.Anchor.Selector, false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_send_operation", op.Type+" "+truncateRunes(op.Anchor.Selector, 60), true)
 			return mcpJSON(map[string]string{"ok": "true"}), nil, nil
 		})
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_replay", Description: "Replay a recorded script.jsonl onto EVERY page of the running task (including the primary), in order, so the whole task re-enacts a recorded flow. Start the task at the flow's starting URL first; navigation follow keeps pages aligned. Returns immediately with the step count — poll peapod_status.replay until active is false, then check done/total and error. Stopping the task cancels the replay. If the task records, replayed operations are recorded too (source replay)."},
 		func(_ context.Context, _ *sdk.CallToolRequest, in replayIn) (*sdk.CallToolResult, any, error) {
 			if strings.TrimSpace(in.ScriptPath) == "" {
+				a.recordMCPCall("peapod_replay", "scriptPath is required", false)
 				return mcpErr(fmt.Errorf("scriptPath is required")), nil, nil
 			}
 			n, err := a.startReplay(in.ScriptPath, replayDelayFromMs(in.DelayMs))
 			if err != nil {
+				a.recordMCPCall("peapod_replay", filepath.Base(in.ScriptPath), false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_replay", fmt.Sprintf("%s · %d steps", filepath.Base(in.ScriptPath), n), true)
 			return mcpJSON(map[string]any{"status": "replaying", "steps": n}), nil, nil
 		})
 
@@ -349,8 +371,10 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 		func(_ context.Context, _ *sdk.CallToolRequest, in screenshotIn) (*sdk.CallToolResult, any, error) {
 			name, png, err := a.capturePNG(in.PageID, captureTimeoutFromMs(in.TimeoutMs))
 			if err != nil {
+				a.recordMCPCall("peapod_screenshot", a.mcpPageLabel(in.PageID), false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_screenshot", name, true)
 			return &sdk.CallToolResult{Content: []sdk.Content{
 				&sdk.TextContent{Text: name},
 				&sdk.ImageContent{Data: png, MIMEType: "image/png"},
@@ -361,8 +385,10 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 		func(ctx context.Context, _ *sdk.CallToolRequest, in verifyIn) (*sdk.CallToolResult, any, error) {
 			report, err := a.runVerification(ctx, verificationRequest{Checks: in.Checks, TimeoutMs: in.TimeoutMs})
 			if err != nil {
+				a.recordMCPCall("peapod_verify", err.Error(), false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_verify", fmt.Sprintf("%s · %d checks · %d pages", report.Status, len(report.Checks), len(report.Pages)), report.Status == "pass")
 			return mcpJSON(report), nil, nil
 		})
 
@@ -370,8 +396,10 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 		func(_ context.Context, _ *sdk.CallToolRequest, in pageIDIn) (*sdk.CallToolResult, any, error) {
 			diag, err := a.pageDiagnostics(in.PageID)
 			if err != nil {
+				a.recordMCPCall("peapod_diagnostics", a.mcpPageLabel(in.PageID), false)
 				return mcpErr(err), nil, nil
 			}
+			a.recordMCPCall("peapod_diagnostics", a.mcpPageLabel(in.PageID), true)
 			return mcpJSON(diag), nil, nil
 		})
 }
@@ -379,7 +407,7 @@ func (a *app) registerMCPTools(srv *sdk.Server) {
 // resolveMCPRequest turns MCP start params into a startRequest, mirroring
 // buildRequest's plain and template modes.
 func (a *app) resolveMCPRequest(in startIn) (startRequest, error) {
-	if len(in.Pages) < 2 || len(in.Pages) > 10 {
+	if len(in.Pages) < 1 || len(in.Pages) > 10 {
 		return startRequest{}, fmt.Errorf("%s", a.tr("err.pageCount"))
 	}
 	tmpl := strings.TrimSpace(in.Template)

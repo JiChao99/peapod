@@ -877,6 +877,9 @@ func (a *app) toggleRecordings() {
 	a.recView.open = !a.recView.open
 	if a.recView.open {
 		a.verifyView.open = false
+		a.flowView.open = false
+		a.evidenceView.open = false
+		a.diffView.open = false
 		a.refreshRecList()
 	}
 	a.invalidate()
