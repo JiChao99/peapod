@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/display"
@@ -218,12 +220,23 @@ func (a *app) refreshPageDiff() {
 			go func(i int, t pageTarget) {
 				defer wg.Done()
 				snap := pageDiffSnapshot{ID: t.id, Name: t.name, URL: t.url, Status: t.status}
+				a.mu.Lock()
+				var view *mygo.WebView
+				if a.taskID == taskID && a.status == "running" {
+					if p := a.pages[t.id]; p != nil && !p.closed && p.view != nil {
+						view = p.view
+					}
+				}
+				a.mu.Unlock()
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				raw, err := t.rec.view.Page().EvalContext(ctx, pageDiffEvalScript)
-				cancel()
-				if err != nil {
+				if view == nil {
+					cancel()
+					snap.Error = "page is no longer running"
+				} else if raw, err := view.Page().EvalContext(ctx, pageDiffEvalScript); err != nil {
+					cancel()
 					snap.Error = err.Error()
 				} else {
+					cancel()
 					var got struct {
 						Title      string `json:"title"`
 						URL        string `json:"url"`

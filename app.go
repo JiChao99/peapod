@@ -1797,6 +1797,11 @@ func (a *app) attachHandlers(p *pageRecord) {
 // cleanup clears each page's session data and destroys its view. A failure
 // leaves the task in cleanup-error, which blocks new tasks.
 func (a *app) cleanup(pages []*pageRecord, lang string) {
+	a.mu.Lock()
+	if len(a.order) > 0 {
+		a.lastCanvasLayout = a.canvasLayoutsLocked()
+	}
+	a.mu.Unlock()
 	var failed bool
 	for _, p := range pages {
 		a.mu.Lock()
@@ -1827,9 +1832,6 @@ func (a *app) cleanup(pages []*pageRecord, lang string) {
 			rp.cancel()
 		}
 		a.replay = nil
-	}
-	if len(a.order) > 0 {
-		a.lastCanvasLayout = a.canvasLayoutsLocked()
 	}
 	a.pages = map[string]*pageRecord{}
 	a.order = nil

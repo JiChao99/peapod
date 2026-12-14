@@ -52,4 +52,7 @@ func TestParseVerificationNLRejectsUnknownClause(t *testing.T) {
 	if _, bad := parseVerificationNL("console 无错误 且 什么都没说"); bad == "" {
 		t.Fatal("unknown mixed clause was accepted")
 	}
+	if _, bad := parseVerificationNL("状态码 2000"); bad == "" {
+		t.Fatal("four-digit status code was accepted as a three-digit status")
+	}
 }

@@ -52,6 +52,9 @@ func scanEvidence() []evidenceItem {
 	var out []evidenceItem
 
 	if entries, err := os.ReadDir(filepath.Join(root, "screenshots")); err == nil {
+		if len(entries) > 80 {
+			entries = entries[len(entries)-80:]
+		}
 		for _, e := range entries {
 			if !e.IsDir() {
 				continue
@@ -85,6 +88,9 @@ func scanEvidence() []evidenceItem {
 	}
 
 	if entries, err := os.ReadDir(verificationRoot()); err == nil {
+		if len(entries) > 80 {
+			entries = entries[len(entries)-80:]
+		}
 		for _, e := range entries {
 			if !e.IsDir() {
 				continue

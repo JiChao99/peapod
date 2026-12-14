@@ -97,8 +97,17 @@ func writeRecentTasks(list []recentTask) error {
 func recentTaskFromRequest(req startRequest) recentTask {
 	pages := make([]profilePage, 0, len(req.pages))
 	for _, rp := range req.pages {
+		cfg := &pageConfig{
+			networkOffline:      rp.network.Offline,
+			networkLatencyMs:    float64(rp.network.Latency) / float64(time.Millisecond),
+			networkDownloadKbps: float64(rp.network.DownloadThroughput) / 125,
+			networkUploadKbps:   float64(rp.network.UploadThroughput) / 125,
+		}
 		pages = append(pages, profilePage{
 			Name: rp.name, URL: rp.url, ResW: rp.resW, ResH: rp.resH,
+			NetworkOffline: cfg.networkOffline, NetworkLatencyMs: cfg.networkLatencyMs,
+			NetworkDownloadKbps: cfg.networkDownloadKbps, NetworkUploadKbps: cfg.networkUploadKbps,
+			NetworkPreset: networkPreset(cfg),
 		})
 	}
 	title := ""

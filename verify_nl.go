@@ -10,7 +10,7 @@ var (
 	nlURLRe         = regexp.MustCompile(`(?i)^(?:url|地址|链接|href)\s*(?:应|应该|需要|should|must)?\s*(不包含|does not contain|not contains|not contain|包含|contains|等于|equals|为|是)\s*(.+)$`)
 	nlDOMRe         = regexp.MustCompile(`(?i)^(?:元素|选择器|dom|selector)\s+(.+?)\s*(可见|存在|visible|exists)$`)
 	nlTextSelRe     = regexp.MustCompile(`(?i)^(?:元素|选择器|selector)\s+(.+?)\s*(?:的?文本|text)?\s*(不包含|does not contain|not contains|not contain|包含|contains|等于|equals)\s*(.+)$`)
-	nlHTTPStatusRe  = regexp.MustCompile(`(?i)(?:状态码|status(?:\s*code)?|http)\s*(?:应|应该|需要|为|是|=|equals|\s)*\s*(\d{3})\b`)
+	nlHTTPStatusRe  = regexp.MustCompile(`(?i)(?:状态码|status(?:\s*code)?|http)\s*(?:应|应该|需要|为|是|=|equals|\s)*\s*(\d{3})(?:\D|$)`)
 	nlHTTPAnyRe     = regexp.MustCompile(`(?i)(?:状态码|status(?:\s*code)?|http)`)
 )
 

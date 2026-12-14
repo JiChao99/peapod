@@ -266,9 +266,7 @@ func (a *app) mcpNavigateResultFor(url string) mcpNavigateResult {
 func (a *app) registerMCPTools(srv *sdk.Server) {
 	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_status", Description: "Current task status and every page's id, name, url, status, sync flag and last error. networkError reports a requested network condition that the current platform could not apply."},
 		func(_ context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, any, error) {
-			st := a.snapshot()
-			a.recordMCPCall("peapod_status", fmt.Sprintf("%s · %d pages", st.Status, len(st.Pages)), true)
-			return mcpJSON(st), nil, nil
+			return mcpJSON(a.snapshot()), nil, nil
 		})
 
 	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_start", Description: "Open 1-10 pages and start mirroring. Returns once starting; poll peapod_status until running."},

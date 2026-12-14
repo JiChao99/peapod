@@ -147,11 +147,14 @@ func TestFlowTimelineRecordsStepsAndSnapshots(t *testing.T) {
 func TestMCPActivityLog(t *testing.T) {
 	a := newApp()
 	cs := connectMCP(t, a)
-	if _, err := cs.CallTool(context.Background(), &sdk.CallToolParams{Name: "peapod_status"}); err != nil {
-		t.Fatalf("call status: %v", err)
+	if _, err := cs.CallTool(context.Background(), &sdk.CallToolParams{
+		Name:      "peapod_navigate",
+		Arguments: map[string]any{"url": "https://example.com"},
+	}); err != nil {
+		t.Fatalf("call navigate: %v", err)
 	}
 	entries := a.mcpLogSnapshot()
-	if len(entries) != 1 || entries[0].Tool != "peapod_status" || !entries[0].OK {
+	if len(entries) != 1 || entries[0].Tool != "peapod_navigate" || entries[0].OK {
 		t.Fatalf("mcp log = %+v", entries)
 	}
 	for i := 0; i < maxMCPLogEntries+5; i++ {
@@ -159,5 +162,48 @@ func TestMCPActivityLog(t *testing.T) {
 	}
 	if got := len(a.mcpLogSnapshot()); got != maxMCPLogEntries {
 		t.Fatalf("mcp log length = %d, want bounded %d", got, maxMCPLogEntries)
+	}
+}
+
+func TestCleanupPreservesCanvasLayoutBeforeClosingPages(t *testing.T) {
+	a := newApp()
+	p1 := &pageRecord{id: "p1", status: "ready", queue: newOpQueue(0)}
+	p2 := &pageRecord{id: "p2", status: "ready", queue: newOpQueue(0)}
+	a.mu.Lock()
+	a.status = "running"
+	a.taskID = "task-1"
+	a.order = []string{"p1", "p2"}
+	a.pages = map[string]*pageRecord{"p1": p1, "p2": p2}
+	a.canvasWidths = map[string]float64{"p1": 480, "p2": 390}
+	a.canvasPos = map[string][2]float64{"p1": {12, 34}, "p2": {500, 60}}
+	a.mu.Unlock()
+	a.cleanup([]*pageRecord{p1, p2}, "zh")
+	a.mu.Lock()
+	layout := append([]profileCanvasLayout(nil), a.lastCanvasLayout...)
+	a.mu.Unlock()
+	if len(layout) != 2 || layout[0].Width != 480 || layout[0].X != 12 || layout[1].Y != 60 {
+		t.Fatalf("canvas layout lost on cleanup: %+v", layout)
+	}
+}
+
+func TestPendingCanvasLayoutClearedOnMismatchOrPartial(t *testing.T) {
+	a := newApp()
+	a.pendingCanvasLayout = []profileCanvasLayout{{Width: 500, X: 10, Y: 20}}
+	p1 := &pageRecord{id: "p1", resW: 1280, resH: 800}
+	a.mu.Lock()
+	a.ensureCanvasLayoutLocked([]*pageRecord{p1})
+	if a.pendingCanvasLayout != nil {
+		t.Fatal("stale pending layout must be cleared on page-count mismatch")
+	}
+	a.mu.Unlock()
+	a.pendingCanvasLayout = []profileCanvasLayout{{Width: 500, X: 10, Y: 20}, {}}
+	p2 := &pageRecord{id: "p2", resW: 1280, resH: 800}
+	p3 := &pageRecord{id: "p3", resW: 1280, resH: 800}
+	a.mu.Lock()
+	a.ensureCanvasLayoutLocked([]*pageRecord{p2, p3})
+	pos2, pos3 := a.canvasPos["p2"], a.canvasPos["p3"]
+	a.mu.Unlock()
+	if pos2 == pos3 {
+		t.Fatalf("partial canvas layout stacked pages: %v / %v", pos2, pos3)
 	}
 }

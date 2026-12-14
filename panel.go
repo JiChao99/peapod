@@ -102,6 +102,10 @@ func (a *app) view(c *ui.Context) {
 				a.stageStopped = true
 			}
 		}
+		if st.Status == "idle" || st.Status == "cleanup-error" {
+			a.flowView.open = false
+			a.diffView.open = false
+		}
 		if st.Status == "idle" {
 			a.applyPendingTaskDefaults()
 		}
@@ -1614,13 +1618,22 @@ func (a *app) ensureCanvasLayoutLocked(pages []*pageRecord) {
 	if a.canvasPos == nil {
 		a.canvasPos = map[string][2]float64{}
 	}
-	if len(a.pendingCanvasLayout) == len(pages) && len(pages) > 0 {
-		for i, p := range pages {
-			layout := a.pendingCanvasLayout[i]
-			if layout.Width > 0 {
-				a.canvasWidths[p.id] = min(max(layout.Width, canvasMinWidth), canvasMaxWidth)
+	if len(a.pendingCanvasLayout) > 0 {
+		allPlaced := len(a.pendingCanvasLayout) == len(pages) && len(pages) > 0
+		if allPlaced {
+			for _, layout := range a.pendingCanvasLayout {
+				if layout.Width <= 0 {
+					allPlaced = false
+					break
+				}
 			}
-			a.canvasPos[p.id] = [2]float64{max(0, layout.X), max(0, layout.Y)}
+		}
+		if allPlaced {
+			for i, p := range pages {
+				layout := a.pendingCanvasLayout[i]
+				a.canvasWidths[p.id] = min(max(layout.Width, canvasMinWidth), canvasMaxWidth)
+				a.canvasPos[p.id] = [2]float64{max(0, layout.X), max(0, layout.Y)}
+			}
 		}
 		a.pendingCanvasLayout = nil
 	}
