@@ -68,6 +68,7 @@ func TestBulkAddURLsSameHostVariants(t *testing.T) {
 
 func TestBulkAddURLsAllOrNothing(t *testing.T) {
 	a := newApp()
+	a.configs[0].url = "https://primary.example.com"
 	before := len(a.configs)
 	if _, err := a.bulkAddURLs("https://ok.example.com\nnot a url"); err == nil {
 		t.Fatal("want error for invalid line")
@@ -146,6 +147,7 @@ func TestDuplicatePageEmptyNameAndCap(t *testing.T) {
 
 func TestBulkAddURLsCapBoundary(t *testing.T) {
 	a := newApp()
+	a.configs[0].url = "https://primary.example.com"
 	n, err := a.bulkAddURLs(strings.Repeat("https://ok.example.com\n", 8))
 	if err != nil {
 		t.Fatalf("3+7 must fit the cap: %v", err)
@@ -176,5 +178,32 @@ func TestDuplicatePagePositions(t *testing.T) {
 	a.duplicatePage(last.id)
 	if len(a.configs) != 5 || a.configs[4].id == last.id || a.configs[3] != last {
 		t.Errorf("last-row duplicate must append after the source")
+	}
+}
+
+func TestBulkAddURLsReplacesBlankDefaults(t *testing.T) {
+	a := newApp()
+	n, err := a.bulkAddURLs("https://example.com/en\nhttps://example.com/ja\n")
+	if err != nil {
+		t.Fatalf("bulkAddURLs: %v", err)
+	}
+	if n != 2 || len(a.configs) != 2 {
+		t.Fatalf("added %d, configs %d, want 2 and 2 (blank defaults replaced)", n, len(a.configs))
+	}
+	if a.configs[0].name != "en" || a.configs[1].name != "ja" {
+		t.Fatalf("auto names = %q, %q, want locale codes", a.configs[0].name, a.configs[1].name)
+	}
+}
+
+func TestBuildRequestAllowsSinglePage(t *testing.T) {
+	a := newApp()
+	a.configs = a.configs[:1]
+	a.configs[0].url = "https://example.com"
+	req, err := a.buildRequest()
+	if err != nil {
+		t.Fatalf("single-page buildRequest: %v", err)
+	}
+	if len(req.pages) != 1 || req.pages[0].url != "https://example.com" {
+		t.Fatalf("single-page request = %+v", req.pages)
 	}
 }

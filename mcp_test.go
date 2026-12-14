@@ -133,7 +133,7 @@ func TestResolveMCPRequestErrors(t *testing.T) {
 		name string
 		in   startIn
 	}{
-		{"too few", startIn{Pages: []mcpPage{{URL: "https://a.com"}}}},
+		{"empty pages", startIn{}},
 		{"bad primary", startIn{Pages: []mcpPage{{URL: "ftp://a.com"}, {URL: ""}}}},
 		{"missing var", startIn{Template: "https://{host}", Pages: []mcpPage{{Vars: ""}, {Vars: ""}}}},
 		{"bad var", startIn{Template: "https://{host}", Pages: []mcpPage{{Vars: "nope"}, {Vars: ""}}}},
@@ -315,7 +315,7 @@ func TestMCPStartRejectsBadInput(t *testing.T) {
 	cs := connectMCP(t, a)
 	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{
 		Name:      "peapod_start",
-		Arguments: map[string]any{"pages": []map[string]any{{"url": "https://a.com"}}},
+		Arguments: map[string]any{"pages": []map[string]any{}},
 	})
 	if err != nil {
 		t.Fatalf("call: %v", err)
@@ -552,5 +552,16 @@ func TestResolveMCPRequestUserAgent(t *testing.T) {
 	}
 	if explicit.userAgent != "MyUA/1.0" {
 		t.Errorf("explicit userAgent = %q, want trimmed MyUA/1.0", explicit.userAgent)
+	}
+}
+
+func TestResolveMCPRequestSinglePage(t *testing.T) {
+	a := newApp()
+	req, err := a.resolveMCPRequest(startIn{Pages: []mcpPage{{URL: "https://example.com/only"}}})
+	if err != nil {
+		t.Fatalf("single page resolve: %v", err)
+	}
+	if len(req.pages) != 1 || req.pages[0].url != "https://example.com/only" {
+		t.Fatalf("single page request = %+v", req.pages)
 	}
 }

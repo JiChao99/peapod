@@ -13,19 +13,27 @@ import (
 // template, view mode, UA, storage and record toggles — persisted under
 // Pictures/Peapod/profiles so a whole task setup can be reloaded in one click.
 
+// profileCanvasLayout stores one page's free-canvas display width and position.
+type profileCanvasLayout struct {
+	Width float64 `json:"width"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+}
+
 // profilePage is one setup row as stored on disk.
 type profilePage struct {
-	Name                string  `json:"name"`
-	URL                 string  `json:"url"`
-	Vars                string  `json:"vars"`
-	InjectJS            string  `json:"injectJS,omitempty"`
-	NetworkOffline      bool    `json:"networkOffline,omitempty"`
-	NetworkLatencyMs    float64 `json:"networkLatencyMs,omitempty"`
-	NetworkDownloadKbps float64 `json:"networkDownloadKbps,omitempty"`
-	NetworkUploadKbps   float64 `json:"networkUploadKbps,omitempty"`
-	NetworkPreset       string  `json:"networkPreset,omitempty"`
-	ResW                float64 `json:"resW"`
-	ResH                float64 `json:"resH"`
+	Name                string               `json:"name"`
+	URL                 string               `json:"url"`
+	Vars                string               `json:"vars"`
+	InjectJS            string               `json:"injectJS,omitempty"`
+	NetworkOffline      bool                 `json:"networkOffline,omitempty"`
+	NetworkLatencyMs    float64              `json:"networkLatencyMs,omitempty"`
+	NetworkDownloadKbps float64              `json:"networkDownloadKbps,omitempty"`
+	NetworkUploadKbps   float64              `json:"networkUploadKbps,omitempty"`
+	NetworkPreset       string               `json:"networkPreset,omitempty"`
+	ResW                float64              `json:"resW"`
+	ResH                float64              `json:"resH"`
+	Canvas              *profileCanvasLayout `json:"canvas,omitempty"`
 }
 
 // profileData mirrors the raw setup-form fields (not the resolved start
@@ -95,14 +103,20 @@ func listProfiles() []string {
 
 // currentProfile snapshots the setup form.
 func (a *app) currentProfile() profileData {
+	layout := a.profileCanvasLayouts()
 	pages := make([]profilePage, 0, len(a.configs))
-	for _, cfg := range a.configs {
-		pages = append(pages, profilePage{
+	for i, cfg := range a.configs {
+		pg := profilePage{
 			Name: cfg.name, URL: cfg.url, Vars: cfg.vars, InjectJS: cfg.injectJS,
 			NetworkOffline: cfg.networkOffline, NetworkLatencyMs: cfg.networkLatencyMs,
 			NetworkDownloadKbps: cfg.networkDownloadKbps, NetworkUploadKbps: cfg.networkUploadKbps, NetworkPreset: cfg.networkPreset,
 			ResW: cfg.resW, ResH: cfg.resH,
-		})
+		}
+		if i < len(layout) {
+			cp := layout[i]
+			pg.Canvas = &cp
+		}
+		pages = append(pages, pg)
 	}
 	return profileData{
 		Template:     a.template,
@@ -123,7 +137,7 @@ func (a *app) currentProfile() profileData {
 // view mode, UA preset and resolutions are validated or clamped. Fresh row ids
 // keep the UI's per-row keys unique.
 func (a *app) applyProfile(p profileData) error {
-	if len(p.Pages) < 2 || len(p.Pages) > 10 {
+	if len(p.Pages) < 1 || len(p.Pages) > 10 {
 		return fmt.Errorf("%s", a.tr("err.profilesPages"))
 	}
 	preset := uaDefault
@@ -138,6 +152,8 @@ func (a *app) applyProfile(p profileData) error {
 		viewMode = p.ViewMode
 	}
 	configs := make([]*pageConfig, 0, len(p.Pages))
+	pendingCanvas := make([]profileCanvasLayout, 0, len(p.Pages))
+	hasCanvas := false
 	for _, pg := range p.Pages {
 		if len(pg.InjectJS) > maxInjectedJSBytes {
 			return fmt.Errorf("%s", a.tr("err.injectTooLong", maxInjectedJSBytes))
@@ -154,6 +170,15 @@ func (a *app) applyProfile(p profileData) error {
 			networkPreset: pg.NetworkPreset,
 			resW:          clampRes(pg.ResW, a.resW), resH: clampRes(pg.ResH, a.resH),
 		})
+		cl := profileCanvasLayout{}
+		if pg.Canvas != nil && pg.Canvas.Width > 0 {
+			hasCanvas = true
+			cl = profileCanvasLayout{
+				Width: min(max(pg.Canvas.Width, canvasMinWidth), canvasMaxWidth),
+				X:     max(pg.Canvas.X, 0), Y: max(pg.Canvas.Y, 0),
+			}
+		}
+		pendingCanvas = append(pendingCanvas, cl)
 	}
 	a.configs = configs
 	a.template = p.Template
@@ -194,7 +219,44 @@ func (a *app) applyProfile(p profileData) error {
 		}
 	}
 	a.syncDelay = syncDelay
+	a.mu.Lock()
+	if hasCanvas {
+		a.pendingCanvasLayout = pendingCanvas
+	} else {
+		a.pendingCanvasLayout = nil
+	}
+	a.lastCanvasLayout = nil
+	a.mu.Unlock()
 	a.invalidate()
+	return nil
+}
+
+// canvasLayoutsLocked snapshots the live free-canvas arrangement in page order.
+// The caller holds a.mu.
+func (a *app) canvasLayoutsLocked() []profileCanvasLayout {
+	out := make([]profileCanvasLayout, 0, len(a.order))
+	for _, id := range a.order {
+		if p := a.pages[id]; p == nil || p.closed {
+			continue
+		}
+		w := float64(a.canvasWidthForID(id))
+		pos := a.canvasPos[id]
+		out = append(out, profileCanvasLayout{Width: w, X: pos[0], Y: pos[1]})
+	}
+	return out
+}
+
+// profileCanvasLayouts returns the arrangement to save with a profile: the live
+// task's layout when available, otherwise the layout snapshot from the last task.
+func (a *app) profileCanvasLayouts() []profileCanvasLayout {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.order) > 0 {
+		return a.canvasLayoutsLocked()
+	}
+	if len(a.lastCanvasLayout) > 0 {
+		return append([]profileCanvasLayout(nil), a.lastCanvasLayout...)
+	}
 	return nil
 }
 

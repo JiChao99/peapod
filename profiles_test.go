@@ -169,7 +169,7 @@ func TestApplyProfileGuards(t *testing.T) {
 		name string
 		p    profileData
 	}{
-		{"one page", count(1)},
+		{"zero pages", count(0)},
 		{"eleven pages", count(11)},
 	}
 	for _, c := range cases {
@@ -318,5 +318,40 @@ func TestRequestSaveProfileOverwriteGate(t *testing.T) {
 	a.requestSaveProfile("   ")
 	if a.profileOverwriteOpen || a.notice != trLang("zh", "err.profilesName") {
 		t.Fatalf("empty name: gate=%v notice=%q, want closed + name error", a.profileOverwriteOpen, a.notice)
+	}
+}
+
+func TestProfileRestoresCanvasLayout(t *testing.T) {
+	pinProfileHome(t)
+	a := newApp()
+	a.viewMode = "free"
+	p := sampleProfile()
+	p.ViewMode = "free"
+	width := 512.0
+	p.Pages[0].Canvas = &profileCanvasLayout{Width: width, X: 40, Y: 60}
+	p.Pages[1].Canvas = &profileCanvasLayout{Width: 333, X: 700, Y: 20}
+	if err := a.applyProfile(p); err != nil {
+		t.Fatal(err)
+	}
+	pages := []*pageRecord{
+		{id: "p1", resW: 1280, resH: 800},
+		{id: "p2", resW: 1280, resH: 800},
+	}
+	a.pages = map[string]*pageRecord{"p1": pages[0], "p2": pages[1]}
+	a.order = []string{"p1", "p2"}
+	a.mu.Lock()
+	a.ensureCanvasLayoutLocked(pages)
+	got1 := a.canvasWidths["p1"]
+	pos2 := a.canvasPos["p2"]
+	a.mu.Unlock()
+	if got1 != width || pos2 != [2]float64{700, 20} {
+		t.Fatalf("restored layout = width %v pos %v, want %v and [700 20]", got1, pos2, width)
+	}
+	// Saving the profile preserves the live canvas arrangement by page order.
+	a.status = "running"
+	a.canvasPos["p1"] = [2]float64{11, 22}
+	saved := a.currentProfile()
+	if saved.Pages[0].Canvas == nil || saved.Pages[0].Canvas.X != 11 || saved.Pages[0].Canvas.Y != 22 || saved.Pages[0].Canvas.Width != width {
+		t.Fatalf("saved canvas layout = %+v", saved.Pages[0].Canvas)
 	}
 }

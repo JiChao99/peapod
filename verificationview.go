@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
@@ -16,6 +17,8 @@ import (
 type verificationView struct {
 	open          bool
 	checks        []verificationCheck
+	nlText        string
+	nlErr         string
 	timeoutMs     string
 	scroll        ui.ScrollState
 	pendingAdd    bool
@@ -28,6 +31,9 @@ func (a *app) toggleVerification() {
 	if a.verifyView.open {
 		a.recView.open = false
 		a.recView.lightbox = nil
+		a.flowView.open = false
+		a.evidenceView.open = false
+		a.diffView.open = false
 	}
 	a.invalidate()
 }
@@ -108,6 +114,39 @@ func (a *app) renderVerification(c *ui.Context, tk *theme.Tokens, st appState) {
 	form := ui.Column(c).Gap(12).AlignItems(ui.Stretch).AlignSelf(ui.Stretch)
 	form.Disabled(st.VerifyBusy)
 	form.Children(func() {
+		ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+			a.fieldLabel(c, tk, a.tr("ui.verify.nl"))
+			field.Input(c, &a.verifyView.nlText, field.InputProps{
+				Placeholder: a.tr("ui.verify.nl.placeholder"),
+				Variant:     field.InputFilled,
+			}).AlignSelf(ui.Stretch)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, a.tr("ui.verify.nl.hint")).FontSize(11).TextColor(tk.TextTertiary).Grow(1).Wrap()
+				if action.Button(c, a.tr("ui.verify.nl.parse"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
+					parsed, bad := parseVerificationNL(a.verifyView.nlText)
+					switch {
+					case strings.TrimSpace(a.verifyView.nlText) == "":
+						a.verifyView.nlErr = a.tr("err.verifyNLEmpty")
+					case bad != "":
+						a.verifyView.nlErr = a.tr("err.verifyNL", bad)
+					case len(parsed) == 0:
+						a.verifyView.nlErr = a.tr("err.verifyNLEmpty")
+					case len(parsed) > maxVerificationChecks:
+						a.verifyView.nlErr = a.tr("err.verifyChecks", maxVerificationChecks)
+					default:
+						if _, _, err := a.normalizeVerificationRequest(verificationRequest{Checks: parsed}); err != nil {
+							a.verifyView.nlErr = err.Error()
+						} else {
+							a.verifyView.checks = parsed
+							a.verifyView.nlErr = ""
+						}
+					}
+				}
+			})
+			if a.verifyView.nlErr != "" {
+				ui.Text(c, a.verifyView.nlErr).FontSize(12).TextColor(tk.Error).Wrap()
+			}
+		})
 		ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
 			a.fieldLabel(c, tk, a.tr("ui.verify.timeout"))
 			field.Select(c, &a.verifyView.timeoutMs, field.SelectProps{

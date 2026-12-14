@@ -201,9 +201,9 @@ func TestBuildRequestRejectsInvalidNetworkConditions(t *testing.T) {
 
 func TestBuildRequestRejectsBadForm(t *testing.T) {
 	a := newApp()
-	a.configs = a.configs[:1]
+	a.configs = nil
 	if _, err := a.buildRequest(); err == nil {
-		t.Error("want error for fewer than 2 pages")
+		t.Error("want error for zero pages")
 	}
 
 	a = newApp()
@@ -231,7 +231,10 @@ func TestBuildRequestEmptyPrimaryMessage(t *testing.T) {
 // frame (that tag is dropped as soon as every field validates again).
 func TestStartTaskNonFieldErrorKeepsNotice(t *testing.T) {
 	a := newApp()
-	a.configs = a.configs[:1]
+	for len(a.configs) < 11 {
+		a.configSeq++
+		a.configs = append(a.configs, &pageConfig{id: "extra" + string(rune('a'+len(a.configs)))})
+	}
 	a.startTask()
 	a.mu.Lock()
 	notice, tag := a.notice, a.noticeTag

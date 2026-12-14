@@ -210,19 +210,21 @@ func (a *app) startRecordingIn(root, taskID string, req startRequest) {
 // (counted in the summary) so capture latency is unaffected by recording.
 func (a *app) recordOpLocked(op operation, source string) {
 	r := a.rec
-	if r == nil {
-		return
+	recSeq, recDir := 0, ""
+	if r != nil {
+		r.seq++
+		recSeq, recDir = r.seq, r.dir
+		url := ""
+		if p := a.pages[a.primaryID]; p != nil {
+			url = p.url
+		}
+		select {
+		case r.steps <- recStep{seq: r.seq, at: time.Now(), source: source, url: url, op: op}:
+		default:
+			r.dropped.Add(1)
+		}
 	}
-	r.seq++
-	url := ""
-	if p := a.pages[a.primaryID]; p != nil {
-		url = p.url
-	}
-	select {
-	case r.steps <- recStep{seq: r.seq, at: time.Now(), source: source, url: url, op: op}:
-	default:
-		r.dropped.Add(1)
-	}
+	a.recordFlowOpLocked(op, source, recSeq, recDir)
 }
 
 // recordDialogLocked appends one page-reported popup to the active recording.

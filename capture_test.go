@@ -139,7 +139,7 @@ func TestCanvasWidthClamp(t *testing.T) {
 	if got := a.canvasWidthForID("p1"); got != canvasMinWidth {
 		t.Fatalf("minimum width = %v", got)
 	}
-	a.resizeCanvasPage("p1", 1000)
+	a.resizeCanvasPage("p1", 100000)
 	if got := a.canvasWidthForID("p1"); got != canvasMaxWidth {
 		t.Fatalf("maximum width = %v", got)
 	}
@@ -207,11 +207,101 @@ func TestCanvasResizeMovesOverlappingPage(t *testing.T) {
 	a.resizeCanvasPage("p1", 400)
 	a.mu.Lock()
 	pos := a.canvasPos["p2"]
+	p1w := a.canvasWidths["p1"]
 	a.mu.Unlock()
-	wantY := float64(canvasMaxWidth) * 800 / 1280
+	wantY := p1w * 800 / 1280
 	if pos[1] < wantY+canvasLabelH+canvasGap {
 		t.Fatalf("overlapping page y = %v, want at least %v", pos[1], wantY+canvasLabelH+canvasGap)
 	}
+}
+
+func TestCanvasDefaultWidthFitsViewport(t *testing.T) {
+	a := newApp()
+	a.canvasViewW, a.canvasViewH = 1400, 750
+	p1 := &pageRecord{id: "p1", resW: 1280, resH: 800}
+	p2 := &pageRecord{id: "p2", resW: 1280, resH: 800}
+	pages := []*pageRecord{p1, p2}
+	a.mu.Lock()
+	a.pages = map[string]*pageRecord{"p1": p1, "p2": p2}
+	a.order = []string{"p1", "p2"}
+	a.ensureCanvasLayoutLocked(pages)
+	w1 := a.canvasWidths["p1"]
+	y2 := a.canvasPos["p2"][1]
+	a.mu.Unlock()
+	wantW := (1400.0 - canvasGap) / 2
+	if w1 != wantW {
+		t.Fatalf("two-page default width = %v, want %v", w1, wantW)
+	}
+	if y2 != 0 {
+		t.Fatalf("two landscape pages should share a row, y2 = %v", y2)
+	}
+}
+
+func TestCanvasDefaultWidthUsesAvailableHeight(t *testing.T) {
+	a := newApp()
+	a.canvasViewW, a.canvasViewH = 1400, 750
+	p := &pageRecord{id: "p1", resW: 1280, resH: 800}
+	a.mu.Lock()
+	a.pages = map[string]*pageRecord{"p1": p}
+	a.order = []string{"p1"}
+	a.ensureCanvasLayoutLocked([]*pageRecord{p})
+	w := a.canvasWidths["p1"]
+	a.mu.Unlock()
+	wantW := (750.0 - canvasLabelH) * 1280 / 800
+	if w != wantW {
+		t.Fatalf("single landscape default width = %v, want %v", w, wantW)
+	}
+	if w <= 320 || w > canvasMaxWidth {
+		t.Fatalf("default width %v is outside the readable range", w)
+	}
+}
+
+func TestCanvasDefaultPortraitPagesUseMoreColumns(t *testing.T) {
+	a := newApp()
+	a.canvasViewW, a.canvasViewH = 1400, 750
+	pages := make([]*pageRecord, 0, 4)
+	for _, id := range []string{"p1", "p2", "p3", "p4"} {
+		p := &pageRecord{id: id, resW: 390, resH: 844}
+		pages = append(pages, p)
+		a.pages[id] = p
+		a.order = append(a.order, id)
+	}
+	a.mu.Lock()
+	a.ensureCanvasLayoutLocked(pages)
+	w := a.canvasWidths["p1"]
+	y4 := a.canvasPos["p4"][1]
+	a.mu.Unlock()
+	if y4 != 0 {
+		t.Fatalf("four portrait pages should share a row, y4 = %v", y4)
+	}
+	if w < 300 || w > 390 {
+		t.Fatalf("portrait page default width = %v, want ~330", w)
+	}
+}
+
+func TestCanvasStackBringsDraggedPageToFront(t *testing.T) {
+	a := newApp()
+	p1 := &pageRecord{id: "p1", resW: 1280, resH: 800}
+	p2 := &pageRecord{id: "p2", resW: 1280, resH: 800}
+	a.pages = map[string]*pageRecord{"p1": p1, "p2": p2}
+	a.order = []string{"p1", "p2"}
+	a.mu.Lock()
+	a.ensureCanvasLayoutLocked([]*pageRecord{p1, p2})
+	a.mu.Unlock()
+	if got := a.canvasStack; len(got) != 2 || got[0] != "p1" || got[1] != "p2" {
+		t.Fatalf("initial stack = %v", got)
+	}
+	a.mu.Lock()
+	if !a.bringCanvasPageToFrontLocked("p1") {
+		t.Fatal("p1 was not moved to front")
+	}
+	if got := a.canvasStack; got[0] != "p2" || got[1] != "p1" {
+		t.Fatalf("stack after bring-to-front = %v", got)
+	}
+	if order := a.canvasPaintOrderLocked(); order[0] != "p2" || order[1] != "p1" {
+		t.Fatalf("paint order = %v, want [p2 p1]", order)
+	}
+	a.mu.Unlock()
 }
 
 func TestFinishBatchShotKeepsNewTaskBusy(t *testing.T) {

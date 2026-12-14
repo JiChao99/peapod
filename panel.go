@@ -26,7 +26,7 @@ const (
 	stagePadding   = 12
 	titleBarHeight = 48
 	canvasMinWidth = 180
-	canvasMaxWidth = 720
+	canvasMaxWidth = 1920
 	canvasStep     = 40
 	canvasLabelH   = 28
 	canvasGap      = 24
@@ -85,8 +85,12 @@ func (a *app) view(c *ui.Context) {
 			a.mu.Lock()
 			a.canvasWidths = map[string]float64{}
 			a.canvasPos = map[string][2]float64{}
+			a.canvasStack = nil
 			a.canvasScroll = ui.ScrollState{}
+			a.flowSteps = nil
+			a.flowSeq = 0
 			a.mu.Unlock()
+			a.flowView = flowTimelineView{}
 		}
 		switch st.Status {
 		case "starting", "running":
@@ -104,6 +108,15 @@ func (a *app) view(c *ui.Context) {
 		a.lastStatus = st.Status
 	}
 	a.applySyncToggles()
+	if st.Status == "running" {
+		a.mu.Lock()
+		pending := a.pendingRecent
+		a.pendingRecent = nil
+		a.mu.Unlock()
+		if pending != nil {
+			a.rememberRecentTask(*pending)
+		}
+	}
 
 	ui.Column(c).Fill().Background(tk.BgLayout).Children(func() {
 		bar := c.TitleBar()
@@ -162,6 +175,12 @@ func (a *app) view(c *ui.Context) {
 			a.toggleRecordings()
 		case a.verifyView.open:
 			a.toggleVerification()
+		case a.flowView.open:
+			a.toggleFlowTimeline()
+		case a.evidenceView.open:
+			a.toggleEvidence()
+		case a.diffView.open:
+			a.togglePageDiff()
 		case a.snapshot().Status == "starting":
 			// Esc cancels the launch countdown, the same escape hatch the
 			// footer's Cancel button offers.
@@ -245,6 +264,12 @@ func (a *app) syncUIFor(ps pageState) *bool {
 }
 
 func (a *app) renderPanel(c *ui.Context, tk *theme.Tokens, st appState) {
+	// Seed free-canvas widths before the page cards read them, using the same
+	// viewport the stage will render into.
+	if st.Status == "running" && st.ViewMode == "free" {
+		a.syncCanvasViewport(c)
+		a.ensureCanvasLayout(a.liveCanvasPages())
+	}
 	ui.Column(c).Width(panelWidth).Background(tk.BgContainer).Children(func() {
 		// A sync failure stays pinned above the scrolling content: the recovery
 		// actions must stay reachable no matter how far the page list is scrolled.
@@ -638,6 +663,7 @@ func (a *app) panelAction(c *ui.Context, tk *theme.Tokens, st appState) {
 }
 
 func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
+	a.renderRecentTasks(c, tk)
 	profilesHelp := false
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 		a.fieldLabel(c, tk, a.tr("ui.profiles"))
@@ -735,7 +761,7 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 			if len(a.configs) < 10 {
 				a.iconButton(c, tk, lucide.Plus(), a.tr("ui.addPage"), func() { a.pendingAdd = true })
 			}
-			if a.professionalMode && !a.templateMode() && len(a.configs) < 10 {
+			if !a.templateMode() && len(a.configs) < 10 {
 				a.iconButton(c, tk, lucide.ListPlus(), a.tr("ui.bulk"), func() { a.bulkOpen = !a.bulkOpen })
 			}
 		})
@@ -746,7 +772,7 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 
 	// The bulk editor opens right under the header that toggled it; rendering it
 	// after the rows would put the result of the click off-screen.
-	if a.professionalMode && a.bulkOpen && len(a.configs) < 10 && !a.templateMode() {
+	if a.bulkOpen && len(a.configs) < 10 && !a.templateMode() {
 		a.bulkBody(c, tk)
 	}
 
@@ -1010,7 +1036,11 @@ func (a *app) startingBody(c *ui.Context, tk *theme.Tokens) {
 // resulting page count against the cap live, then append every row at once.
 func (a *app) bulkBody(c *ui.Context, tk *theme.Tokens) {
 	lines := parseURLLines(a.bulkText)
-	over := len(a.configs)+len(lines) > 10
+	existing := len(a.configs)
+	if a.configsAreBlankDefaults() {
+		existing = 0
+	}
+	over := existing+len(lines) > 10
 	ui.Column(c).Gap(8).Padding(12).Radius(tk.BorderRadiusLG).AlignItems(ui.Stretch).
 		Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
 		field.TextArea(c, &a.bulkText, field.TextAreaProps{
@@ -1019,9 +1049,9 @@ func (a *app) bulkBody(c *ui.Context, tk *theme.Tokens) {
 			MaxRows:     8,
 			Variant:     field.InputFilled,
 		}).AlignSelf(ui.Stretch)
-		preview, color := a.tr("ui.bulk.preview", len(lines), len(a.configs)), tk.TextTertiary
+		preview, color := a.tr("ui.bulk.preview", len(lines), existing), tk.TextTertiary
 		if over {
-			preview, color = a.tr("err.bulkTooMany", len(lines), len(a.configs)), tk.Error
+			preview, color = a.tr("err.bulkTooMany", len(lines), existing), tk.Error
 		}
 		ui.Text(c, preview).FontSize(12).TextColor(color).Wrap()
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1068,7 +1098,7 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 					a.pendingDup = cfg.id
 				}
 			}
-			if i > 0 && len(a.configs) > 2 {
+			if i > 0 && len(a.configs) > 1 {
 				rm := ui.ButtonBase(c).Label(a.tr("ui.page.remove")).Tooltip(a.tr("ui.page.remove")).Size(32, 32).Center().
 					Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
 				if rm.Hovered() {
@@ -1099,7 +1129,9 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 			return
 		}
 		if a.templateMode() {
-			ui.Text(c, a.templatePreview(cfg)).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			a.fieldLabel(c, tk, a.tr("ui.template.preview"))
+			ui.Text(c, a.templatePreview(cfg)).FontSize(12).TextColor(tk.Text).Wrap().
+				Padding(6, 8).Radius(tk.BorderRadiusSM).Background(tk.FillTertiary)
 		}
 		if !a.professionalMode {
 			return
@@ -1221,7 +1253,11 @@ func (a *app) urlPlaceholder(i int) string {
 func (a *app) runtimeBody(c *ui.Context, tk *theme.Tokens, st appState) {
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		display.Tag(c, a.statusLabel(st.Status), display.TagProps{Color: statusColor(st.Status), Size: theme.Small, Round: true})
-		ui.Text(c, a.tr("ui.runtime.hint", len(st.Pages))).FontSize(12).TextColor(tk.TextTertiary).Grow(1).SingleLine()
+		hint := a.tr("ui.runtime.hint", len(st.Pages))
+		if len(st.Pages) == 1 {
+			hint = a.tr("ui.runtime.hint.single")
+		}
+		ui.Text(c, hint).FontSize(12).TextColor(tk.TextTertiary).Grow(1).SingleLine()
 	})
 	if st.Recording {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1233,6 +1269,7 @@ func (a *app) runtimeBody(c *ui.Context, tk *theme.Tokens, st appState) {
 	if st.Replay != nil {
 		a.renderReplay(c, tk, st.Replay)
 	}
+	a.renderMCPLog(c, tk)
 
 	// The page cards are the run's object; the batch screenshot is one compact
 	// row so it stays reachable without spending a third of the first screen on
@@ -1434,10 +1471,140 @@ func (a *app) resizeCanvasPage(id string, delta float64) {
 	a.invalidate()
 }
 
+func (a *app) liveCanvasPages() []*pageRecord {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.liveCanvasPagesLocked()
+}
+
+func (a *app) liveCanvasPagesLocked() []*pageRecord {
+	pages := make([]*pageRecord, 0, len(a.order))
+	for _, pageID := range a.order {
+		if p := a.pages[pageID]; p != nil && !p.closed {
+			pages = append(pages, p)
+		}
+	}
+	return pages
+}
+
+func (a *app) syncCanvasViewport(c *ui.Context) {
+	winW, winH := c.Size()
+	barH := c.TitleBar().Height
+	a.canvasViewW = float64(max(winW-panelWidth-2*stagePadding, 1))
+	a.canvasViewH = float64(max(winH-barH-toolbarHeight-2*stagePadding, 1))
+}
+
+// canvasColumns matches the initial arrangement to page shape: landscape pages
+// wrap at three columns, while portrait/mobile pages can sit five across.
+func canvasColumns(pages []*pageRecord) int {
+	n := len(pages)
+	if n == 0 {
+		return 1
+	}
+	portrait := 0
+	for _, p := range pages {
+		if p.resH > p.resW {
+			portrait++
+		}
+	}
+	maxCols := 3
+	if portrait*2 >= n {
+		maxCols = 5
+	}
+	return min(n, maxCols)
+}
+
+// canvasDefaultWidth picks an initial display width that fits the current
+// stage viewport without shrinking every page to the old fixed 320 px default.
+// It never scales mobile pages above their configured CSS width, and clamps to
+// the same bounds as manual resizing.
+func (a *app) canvasDefaultWidth(p *pageRecord, cols, rows int) float64 {
+	resW, resH := p.resW, p.resH
+	if resW < 1 {
+		resW = 1280
+	}
+	if resH < 1 {
+		resH = 800
+	}
+	w := resW
+	if a.canvasViewW > 0 && a.canvasViewH > 0 && cols > 0 && rows > 0 {
+		slotW := (a.canvasViewW - canvasGap*float64(cols-1)) / float64(cols)
+		slotH := (a.canvasViewH-canvasGap*float64(rows-1))/float64(rows) - canvasLabelH
+		if slotW > 0 && slotH > 0 {
+			w = min(w, slotW, slotH*resW/resH)
+		}
+	} else if resW > 640 {
+		w = 640
+	}
+	return min(max(w, canvasMinWidth), canvasMaxWidth)
+}
+
 func (a *app) ensureCanvasLayout(pages []*pageRecord) {
 	a.mu.Lock()
 	a.ensureCanvasLayoutLocked(pages)
 	a.mu.Unlock()
+}
+
+// ensureCanvasStackLocked keeps the paint order in sync with live pages, with
+// newly created pages appended on top. Existing order is preserved.
+func (a *app) ensureCanvasStackLocked(pages []*pageRecord) {
+	live := make(map[string]bool, len(pages))
+	for _, p := range pages {
+		live[p.id] = true
+	}
+	stack := make([]string, 0, len(pages))
+	seen := make(map[string]bool, len(pages))
+	for _, id := range a.canvasStack {
+		if live[id] && !seen[id] {
+			stack = append(stack, id)
+			seen[id] = true
+		}
+	}
+	for _, p := range pages {
+		if !seen[p.id] {
+			stack = append(stack, p.id)
+			seen[p.id] = true
+		}
+	}
+	a.canvasStack = stack
+}
+
+// bringCanvasPageToFrontLocked moves id to the top of the canvas paint order.
+func (a *app) bringCanvasPageToFrontLocked(id string) bool {
+	for i, existing := range a.canvasStack {
+		if existing != id {
+			continue
+		}
+		if i == len(a.canvasStack)-1 {
+			return false
+		}
+		copy(a.canvasStack[i:], a.canvasStack[i+1:])
+		a.canvasStack[len(a.canvasStack)-1] = id
+		return true
+	}
+	return false
+}
+
+// canvasPaintOrderLocked returns live page IDs bottom to top, preferring the
+// explicit stacking order and falling back to creation order for older state.
+func (a *app) canvasPaintOrderLocked() []string {
+	order := make([]string, 0, len(a.order))
+	seen := make(map[string]bool, len(a.order))
+	add := func(id string) {
+		p := a.pages[id]
+		if p == nil || p.closed || seen[id] {
+			return
+		}
+		order = append(order, id)
+		seen[id] = true
+	}
+	for _, id := range a.canvasStack {
+		add(id)
+	}
+	for _, id := range a.order {
+		add(id)
+	}
+	return order
 }
 
 func (a *app) ensureCanvasLayoutLocked(pages []*pageRecord) {
@@ -1447,10 +1614,31 @@ func (a *app) ensureCanvasLayoutLocked(pages []*pageRecord) {
 	if a.canvasPos == nil {
 		a.canvasPos = map[string][2]float64{}
 	}
+	if len(a.pendingCanvasLayout) == len(pages) && len(pages) > 0 {
+		for i, p := range pages {
+			layout := a.pendingCanvasLayout[i]
+			if layout.Width > 0 {
+				a.canvasWidths[p.id] = min(max(layout.Width, canvasMinWidth), canvasMaxWidth)
+			}
+			a.canvasPos[p.id] = [2]float64{max(0, layout.X), max(0, layout.Y)}
+		}
+		a.pendingCanvasLayout = nil
+	}
+	a.ensureCanvasStackLocked(pages)
+	cols := canvasColumns(pages)
+	rows := 1
+	if len(pages) > 0 {
+		rows = (len(pages) + cols - 1) / cols
+	}
+	for _, p := range pages {
+		if w := a.canvasWidths[p.id]; w <= 0 {
+			a.canvasWidths[p.id] = a.canvasDefaultWidth(p, cols, rows)
+		}
+	}
 	x, y, rowH, col := 0.0, 0.0, 0.0, 0
 	for _, p := range pages {
 		if _, ok := a.canvasPos[p.id]; !ok {
-			if col == 3 {
+			if col == cols {
 				x, y, rowH, col = 0, y+rowH+canvasGap, 0, 0
 			}
 			a.canvasPos[p.id] = [2]float64{x, y}
@@ -1502,8 +1690,48 @@ func (a *app) resetCanvasLayout(pages []*pageRecord) {
 	a.mu.Lock()
 	a.canvasWidths = map[string]float64{}
 	a.canvasPos = map[string][2]float64{}
+	a.canvasStack = nil
+	a.pendingCanvasLayout = nil
 	a.canvasScroll = ui.ScrollState{}
 	a.ensureCanvasLayoutLocked(pages)
+	a.mu.Unlock()
+	a.invalidate()
+}
+
+// fitCanvasLayout scales the current arrangement proportionally so the whole
+// canvas becomes visible in one screen, preserving relative positions.
+func (a *app) fitCanvasLayout(pages []*pageRecord) {
+	a.mu.Lock()
+	if len(pages) == 0 || a.canvasViewW <= 0 || a.canvasViewH <= 0 {
+		a.mu.Unlock()
+		return
+	}
+	a.ensureCanvasLayoutLocked(pages)
+	maxX, maxY := 0.0, 0.0
+	for _, p := range pages {
+		pos := a.canvasPos[p.id]
+		w := float64(a.canvasWidth(p))
+		h := float64(canvasPageHeight(p, float32(w)))
+		maxX = max(maxX, pos[0]+w)
+		maxY = max(maxY, pos[1]+h+canvasLabelH)
+	}
+	if maxX <= 0 || maxY <= 0 {
+		a.mu.Unlock()
+		return
+	}
+	scale := min(a.canvasViewW/maxX, a.canvasViewH/maxY)
+	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+		a.mu.Unlock()
+		return
+	}
+	scale = min(scale, 4)
+	for _, p := range pages {
+		pos := a.canvasPos[p.id]
+		w := float64(a.canvasWidth(p))
+		a.canvasWidths[p.id] = min(max(w*scale, canvasMinWidth), canvasMaxWidth)
+		a.canvasPos[p.id] = [2]float64{pos[0] * scale, pos[1] * scale}
+	}
+	a.canvasScroll = ui.ScrollState{}
 	a.mu.Unlock()
 	a.invalidate()
 }
@@ -1568,14 +1796,33 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 			if !a.recView.open {
 				a.iconButton(c, tk, lucide.ShieldCheck(), a.tr("ui.verify"), func() { a.toggleVerification() })
 			}
+			if st.Status == "running" && !a.recView.open && !a.verifyView.open {
+				a.renderFlowToggleButton(c, tk)
+			}
+			if !a.recView.open && !a.verifyView.open {
+				a.renderEvidenceButton(c, tk)
+			}
+			if st.Status == "running" && !a.recView.open && !a.verifyView.open {
+				a.renderPageDiffButton(c, tk)
+			}
 			if a.recView.open {
 				a.iconButton(c, tk, lucide.X(), a.tr("rec.close"), func() { a.toggleRecordings() })
 			}
 			if a.verifyView.open {
 				a.iconButton(c, tk, lucide.X(), a.tr("ui.verify.close"), func() { a.toggleVerification() })
 			}
-			if !a.recView.open && !a.verifyView.open && activeView != nil {
+			if a.flowView.open {
+				a.iconButton(c, tk, lucide.X(), a.tr("flow.close"), func() { a.toggleFlowTimeline() })
+			}
+			if a.evidenceView.open {
+				a.iconButton(c, tk, lucide.X(), a.tr("evidence.close"), func() { a.toggleEvidence() })
+			}
+			if a.diffView.open {
+				a.iconButton(c, tk, lucide.X(), a.tr("pagediff.close"), func() { a.togglePageDiff() })
+			}
+			if !a.recView.open && !a.verifyView.open && !a.flowView.open && !a.evidenceView.open && !a.diffView.open && activeView != nil {
 				if free {
+					a.iconButton(c, tk, lucide.Maximize2(), a.tr("ui.canvas.fit"), func() { a.fitCanvasLayout(all) })
 					a.iconButton(c, tk, lucide.Scan(), a.tr("ui.canvas.reset"), func() { a.resetCanvasLayout(all) })
 					a.iconButton(c, tk, lucide.Image(), a.tr("ui.canvas.shot"), func() { a.screenshotCanvas() }, st.ShotBusy)
 				}
@@ -1598,6 +1845,12 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 			a.renderRecordingsOverlay(c, tk, barH)
 		} else if a.verifyView.open {
 			a.renderVerificationOverlay(c, tk, st, barH)
+		} else if a.flowView.open {
+			a.renderFlowOverlay(c, tk, barH)
+		} else if a.evidenceView.open {
+			a.renderEvidenceOverlay(c, tk, barH)
+		} else if a.diffView.open {
+			a.renderPageDiffOverlay(c, tk, barH)
 		}
 	})
 }
@@ -1762,6 +2015,7 @@ func (a *app) renderRecordingsOverlay(c *ui.Context, tk *theme.Tokens, barH floa
 }
 
 func (a *app) renderFreeStage(c *ui.Context, tk *theme.Tokens, pages []*pageRecord, zoom float64, barH float32, st appState) {
+	a.syncCanvasViewport(c)
 	a.ensureCanvasLayout(pages)
 	winW, winH := c.Size()
 	regionW := max(winW-panelWidth-2*stagePadding, 1)
@@ -1769,36 +2023,57 @@ func (a *app) renderFreeStage(c *ui.Context, tk *theme.Tokens, pages []*pageReco
 	type placedPage struct {
 		p          *pageRecord
 		x, y, w, h float32
+		z          int
 	}
 	placed := make([]placedPage, 0, len(pages))
 	contentW, contentH := float32(regionW), float32(regionH)
+	a.mu.Lock()
+	stackZ := make(map[string]int, len(a.canvasStack))
+	for z, id := range a.canvasStack {
+		stackZ[id] = z
+	}
 	for _, p := range pages {
 		pos := a.canvasPos[p.id]
 		w := a.canvasWidth(p)
 		h := w * float32(p.resH) / float32(p.resW)
 		x, y := float32(pos[0]), float32(pos[1])
-		placed = append(placed, placedPage{p: p, x: x, y: y, w: w, h: h})
+		placed = append(placed, placedPage{p: p, x: x, y: y, w: w, h: h, z: stackZ[p.id]})
 		contentW = max(contentW, x+w+stagePadding)
 		contentH = max(contentH, y+h+canvasLabelH+stagePadding)
 	}
+	a.mu.Unlock()
+	var guides []canvasGuide
 	ui.Column(c).Grow(1).MinHeight(0).Padding(stagePadding).Children(func() {
 		ui.ScrollBoth(c).Fill().TrackScroll(&a.canvasScroll).Children(func() {
 			ui.Box(c).Width(contentW).Height(contentH).Children(func() {
 				for i := range placed {
 					item := &placed[i]
 					p := item.p
-					ui.Box(c.Key(p.id)).Absolute().Left(item.x).Top(item.y).Width(item.w).Children(func() {
+					ui.Box(c.Key(p.id)).Absolute().Left(item.x).Top(item.y).Width(item.w).ZIndex(item.z).Children(func() {
 						header := ui.Row(c).Height(canvasLabelH).Padding(0, 8).Gap(6).AlignItems(ui.Center).
 							Background(tk.BgContainer).Border(1, tk.BorderSecondary).BorderWidth(1, 1, 0, 0).
 							Radius(7).Cursor(ui.CursorMove)
 						dx, dy, held := header.Dragged()
 						if held {
 							a.mu.Lock()
+							a.bringCanvasPageToFrontLocked(p.id)
 							pos := a.canvasPos[p.id]
 							pos[0] = max(0, pos[0]+float64(dx))
 							pos[1] = max(0, pos[1]+float64(dy))
+							others := make([]canvasSnapRect, 0, len(placed)-1)
+							for j := range placed {
+								other := &placed[j]
+								if other.p.id == p.id {
+									continue
+								}
+								others = append(others, canvasSnapRect{x: float64(other.x), y: float64(other.y), w: float64(other.w), h: float64(other.h) + canvasLabelH})
+							}
+							var snapped []canvasGuide
+							pos, snapped = snapCanvasPosition(pos, float64(item.w), float64(item.h)+canvasLabelH, others, canvasSnapThreshold)
+							guides = snapped
 							a.canvasPos[p.id] = pos
 							a.activeID = p.id
+							item.z = len(a.canvasStack) - 1
 							a.mu.Unlock()
 							item.x, item.y = float32(pos[0]), float32(pos[1])
 							contentW = max(contentW, item.x+item.w+stagePadding)
@@ -1841,6 +2116,14 @@ func (a *app) renderFreeStage(c *ui.Context, tk *theme.Tokens, pages []*pageReco
 						}
 						handle.Children(func() { ui.Icon(c, lucide.Scaling()).FontSize(14) })
 					})
+				}
+				for _, guide := range guides {
+					color := tk.Primary.Alpha(0.75)
+					if guide.vertical {
+						ui.Box(c).Absolute().Left(guide.pos).Top(0).Width(1).Height(contentH).Background(color)
+					} else {
+						ui.Box(c).Absolute().Left(0).Top(guide.pos).Width(contentW).Height(1).Background(color)
+					}
 				}
 			})
 		})
