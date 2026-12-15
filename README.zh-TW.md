@@ -24,10 +24,6 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/mcp-ready-panel.png" alt="Peapod 以行動裝置模式並排執行同一網站的四個語言版本，畫面顯示每頁同步開關與即時錄製徽章">
-</p>
-
-<p align="center">
   <a href="docs/media/peapod-promo.mp4">
     <img src="docs/media/peapod-promo-poster.jpg" alt="觀看 Peapod 宣傳影片" width="880">
   </a>

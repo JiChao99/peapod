@@ -24,10 +24,6 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/mcp-ready-panel.png" alt="Peapod がモバイル表示で同じサイトの4つの言語バリアントを並行実行。ページごとの同期切り替えとライブ録画バッジを表示">
-</p>
-
-<p align="center">
   <a href="docs/media/peapod-promo.mp4">
     <img src="docs/media/peapod-promo-poster.jpg" alt="Peapod の紹介動画を見る" width="880">
   </a>

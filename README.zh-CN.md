@@ -24,10 +24,6 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/mcp-ready-panel.png" alt="Peapod 在移动端模式下同屏对比同一站点的四个语言变体，面板显示每页同步开关与实时录制徽标">
-</p>
-
-<p align="center">
   <a href="docs/media/peapod-promo.mp4">
     <img src="docs/media/peapod-promo-poster.jpg" alt="观看 Peapod 宣传视频" width="880">
   </a>

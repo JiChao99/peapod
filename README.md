@@ -24,10 +24,6 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/mcp-ready-panel.png" alt="Peapod running four locale variants of one site side by side in mobile mode, with per-page sync toggles and a live recording badge">
-</p>
-
-<p align="center">
   <a href="docs/media/peapod-promo.mp4">
     <img src="docs/media/peapod-promo-poster.jpg" alt="Watch the Peapod promo video" width="880">
   </a>
