@@ -1,3 +1,8 @@
+
+
+
+
+
 <p align="center">
   <img src="assets/brand/lockup.svg" alt="Peapod" width="340">
 </p>
@@ -22,6 +27,8 @@
 <p align="center">
   <b>Landing page:</b> <a href="https://jichao99.github.io/peapod/">https://jichao99.github.io/peapod/</a>
 </p>
+
+https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
 <p align="center">
   <a href="docs/media/peapod-promo.mp4">
