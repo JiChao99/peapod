@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.1 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
+Peapod v0.19.2 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
 
 It is a native Go app built with [MyGo](https://github.com/egoist/mygo), with its interface made from [Lobe MyGo](https://github.com/lobehub/lobe-mygo) components (the Lobe UI design language for native Go). It ships as a single binary that uses the system webview, with no bundled browser.
 
