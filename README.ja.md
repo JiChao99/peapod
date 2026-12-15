@@ -23,13 +23,7 @@
   <b>ランディングページ：</b><a href="https://jichao99.github.io/peapod/">https://jichao99.github.io/peapod/</a>
 </p>
 
-<p align="center">
-  <a href="docs/media/peapod-promo.mp4">
-    <img src="docs/media/peapod-promo-poster.jpg" alt="Peapod の紹介動画を見る" width="880">
-  </a>
-  <br>
-  <a href="docs/media/peapod-promo.mp4"><b>▶ 55秒の紹介動画を見る</b></a>
-</p>
+https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
 Peapod v0.19.1 は、1つのウィンドウで1〜10個のページを開きます（単一ページの確認にも多ページの比較にも対応）。**メインページ**でクリック、入力、スクロール、送信を行うと、ほかのページが同じ操作を順番にリアルタイムで再生します。各ページを異なる言語、ドメイン、環境に向ければ、同じフローをすべてのバージョンで同時に進めながら、スクリーンショットと再生可能なスクリプトを残せます。Windows ではページごとにオフライン、遅延、帯域幅制限も個別にシミュレートできます。
 

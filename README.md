@@ -1,8 +1,3 @@
-
-
-
-
-
 <p align="center">
   <img src="assets/brand/lockup.svg" alt="Peapod" width="340">
 </p>
@@ -29,14 +24,6 @@
 </p>
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
-
-<p align="center">
-  <a href="docs/media/peapod-promo.mp4">
-    <img src="docs/media/peapod-promo-poster.jpg" alt="Watch the Peapod promo video" width="880">
-  </a>
-  <br>
-  <a href="docs/media/peapod-promo.mp4"><b>▶ Watch the 55-second promo video</b></a>
-</p>
 
 Peapod v0.19.1 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
 

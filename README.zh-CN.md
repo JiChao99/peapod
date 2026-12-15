@@ -23,13 +23,7 @@
   <b>产品网站：</b><a href="https://jichao99.github.io/peapod/">https://jichao99.github.io/peapod/</a>
 </p>
 
-<p align="center">
-  <a href="docs/media/peapod-promo.mp4">
-    <img src="docs/media/peapod-promo-poster.jpg" alt="观看 Peapod 宣传视频" width="880">
-  </a>
-  <br>
-  <a href="docs/media/peapod-promo.mp4"><b>▶ 观看 55 秒宣传视频</b></a>
-</p>
+https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
 Peapod v0.19.1 在一个窗口里同时打开 1–10 个页面（既支持单页快速检查，也支持多页变体对照）。你在**主页面**上点击、输入、滚动、提交，其余页面会按相同顺序实时回放这些操作。把各个页面指向不同的语言、域名或环境，一条流程就能在所有变体上同时走一遍，并留下截图和可回放的脚本。Windows 还支持为每页独立模拟离线、延迟和带宽限制。
 
