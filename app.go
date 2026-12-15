@@ -778,11 +778,47 @@ func (a *app) uniquePageName(name string) string {
 			used[n] = true
 		}
 	}
-	base := name
+	return uniqueName(baseName(name), used)
+}
+
+func baseName(name string) string {
+	if name == "" {
+		return "page"
+	}
+	return name
+}
+
+func uniqueName(base string, used map[string]bool) string {
+	name := base
 	for i := 2; used[name]; i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
+	used[name] = true
 	return name
+}
+
+// bulkPageNames previews the names bulkAddURLs will give the pasted lines.
+// Variant detection makes query/host lists read as locales or environments
+// instead of repeated host/path names with numeric suffixes.
+func (a *app) bulkPageNames(lines []string, replace bool) []string {
+	hint, detected := detectBulkVariants(lines)
+	used := map[string]bool{}
+	if !replace {
+		for _, cfg := range a.configs {
+			if n := strings.TrimSpace(cfg.name); n != "" {
+				used[n] = true
+			}
+		}
+	}
+	names := make([]string, len(lines))
+	for i, line := range lines {
+		name := defaultPageName(line)
+		if detected && i < len(hint.Names) && strings.TrimSpace(hint.Names[i]) != "" {
+			name = hint.Names[i]
+		}
+		names[i] = uniqueName(baseName(name), used)
+	}
+	return names
 }
 
 // configsAreBlankDefaults reports whether the setup form still holds only the
@@ -830,15 +866,16 @@ func (a *app) bulkAddURLs(raw string) (int, error) {
 			return 0, fmt.Errorf("%s", a.tr("err.bulkURL", i+1, err.Error()))
 		}
 	}
+	names := a.bulkPageNames(lines, replace)
 	if replace {
 		a.configs = nil
 	}
-	for _, line := range lines {
+	for i, line := range lines {
 		a.configSeq++
 		cfg := &pageConfig{
 			id:   fmt.Sprintf("c%d", a.configSeq),
 			url:  line,
-			name: a.uniquePageName(defaultPageName(line)),
+			name: names[i],
 			resW: a.resW,
 			resH: a.resH,
 		}

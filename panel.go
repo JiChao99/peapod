@@ -772,6 +772,9 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		if pagesHelp {
 			a.helpText(c, tk, "pages", "ui.pages.help")
 		}
+		if !a.templateMode() && !a.bulkOpen && a.configsAreBlankDefaults() {
+			ui.Text(c, a.tr("ui.pages.bulkHint")).FontSize(11).TextColor(tk.TextTertiary).Wrap()
+		}
 	})
 
 	// The bulk editor opens right under the header that toggled it; rendering it
@@ -1058,6 +1061,24 @@ func (a *app) bulkBody(c *ui.Context, tk *theme.Tokens) {
 			preview, color = a.tr("err.bulkTooMany", len(lines), existing), tk.Error
 		}
 		ui.Text(c, preview).FontSize(12).TextColor(color).Wrap()
+		if hint, ok := detectBulkVariants(lines); ok {
+			msg := a.tr("ui.bulk.detected." + string(hint.Kind))
+			if hint.Kind == variantsQuery {
+				msg = a.tr("ui.bulk.detected.query", hint.Key)
+			}
+			names := a.bulkPageNames(lines, a.configsAreBlankDefaults())
+			if len(names) > 10 {
+				names = names[:10]
+			}
+			ui.Column(c).Gap(3).Padding(8, 10).Radius(tk.BorderRadiusSM).AlignItems(ui.Stretch).
+				Background(tk.PrimaryFillTertiary).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.Globe()).FontSize(14).TextColor(tk.Primary).Shrink(0)
+					ui.Text(c, msg).FontSize(11).TextColor(tk.Text).Grow(1).MinWidth(0).Wrap()
+				})
+				ui.Text(c, a.tr("ui.bulk.names", strings.Join(names, " · "))).FontSize(11).TextColor(tk.TextSecondary).Wrap()
+			})
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1)
 			if action.Button(c, a.tr("ui.cancel"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
@@ -1934,18 +1955,53 @@ func (a *app) renderStartingStage(c *ui.Context, tk *theme.Tokens) {
 	})
 }
 
+// renderStageGuide is the idle first-run screen: it explains the three-step
+// workflow instead of leaving a single dim line in an otherwise empty stage.
+func (a *app) renderStageGuide(c *ui.Context, tk *theme.Tokens) {
+	ui.Column(c).Center().Gap(18).MaxWidth(560).Padding(24).Children(func() {
+		ui.Box(c).Size(64, 64).Center().Radius(20).Background(tk.PrimaryFillTertiary).Children(func() {
+			ui.Icon(c, lucide.Layers()).FontSize(30).TextColor(tk.Primary)
+		})
+		ui.Column(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.tr("ui.onboarding.title")).FontSize(24).Bold().TextColor(tk.TextHeading).TextAlign(ui.Center).Wrap()
+			ui.Text(c, a.tr("ui.onboarding.subtitle")).FontSize(13).TextColor(tk.TextTertiary).TextAlign(ui.Center).MaxWidth(460).Wrap()
+			if a.stageStopped {
+				ui.Text(c, a.tr("ui.stage.stopped")).FontSize(12).TextColor(tk.Warning).TextAlign(ui.Center).Wrap()
+			}
+		})
+		ui.Column(c).Gap(9).AlignSelf(ui.Stretch).Children(func() {
+			steps := []struct {
+				title, body string
+			}{
+				{a.tr("ui.onboarding.step1.title"), a.tr("ui.onboarding.step1.body")},
+				{a.tr("ui.onboarding.step2.title"), a.tr("ui.onboarding.step2.body")},
+				{a.tr("ui.onboarding.step3.title"), a.tr("ui.onboarding.step3.body")},
+			}
+			for i, step := range steps {
+				ui.Row(c).Gap(12).AlignItems(ui.Start).Padding(12, 14).Radius(tk.BorderRadiusLG).
+					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Box(c).Size(26, 26).Center().Radius(13).Background(tk.PrimaryFillTertiary).Shrink(0).Children(func() {
+						ui.Text(c, strconv.Itoa(i+1)).FontSize(12).Bold().TextColor(tk.Primary)
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+						ui.Text(c, step.title).FontSize(13).Bold().TextColor(tk.TextHeading)
+						ui.Text(c, step.body).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+					})
+				})
+			}
+		})
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Zap()).FontSize(13).TextColor(tk.TextTertiary)
+			ui.Text(c, a.tr("ui.onboarding.shortcut")).FontSize(12).TextColor(tk.TextTertiary)
+		})
+	})
+}
+
 // renderDesktopStage fits the active page into the stage region.
 func (a *app) renderDesktopStage(c *ui.Context, tk *theme.Tokens, st appState, all []*pageRecord, zoom float64, barH float32, activeView *mygo.WebView, activeRec *pageRecord) {
 	ui.Column(c).Grow(1).MinHeight(0).Center().Padding(stagePadding).Children(func() {
 		if activeView == nil {
-			msg := a.tr("ui.stage.empty")
-			if a.stageStopped {
-				msg = a.tr("ui.stage.stopped")
-			}
-			ui.Column(c).Center().Gap(10).Children(func() {
-				ui.Icon(c, lucide.Globe()).FontSize(44).TextColor(tk.TextQuaternary)
-				ui.Text(c, msg).TextColor(tk.TextTertiary)
-			})
+			a.renderStageGuide(c, tk)
 			return
 		}
 		winW, winH := c.Size()
