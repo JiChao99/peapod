@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const appVersion = "0.19.0"
+const appVersion = "0.19.1"
 
 // iconSmallPNG is a simplified bold rendition of the logo for small sizes
 // (taskbar, tray, panel mark). Fine detail (pod ring, dots, leaf) does not
