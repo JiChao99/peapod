@@ -362,9 +362,12 @@ img { display: block; max-width: 100%; }
   .release-intro { grid-row: auto; }
   html { scroll-padding-top: 76px; }
   .container { width: calc(100% - 40px); }
-  .nav-wrap { height: 72px; }
+  .nav-wrap { height: 72px; gap: 12px; }
   .desktop-nav, .github-link { display: none; }
-  .menu-toggle { display: flex; }
+  .nav-actions { gap: 10px; }
+  .language-switch { padding: 2px; }
+  .language-switch button { min-width: 30px; min-height: 34px; padding: 0 7px; font-size: 11px; line-height: 1; }
+  .menu-toggle { display: flex; width: 40px; height: 40px; }
   .mobile-nav { position: fixed; top: 72px; left: 0; right: 0; display: flex; max-height: 0; flex-direction: column; gap: 0; visibility: hidden; overflow: hidden; padding: 0 20px; border-bottom: 1px solid transparent; background: rgba(245, 247, 241, .98); opacity: 0; pointer-events: none; transition: max-height .3s ease, opacity .25s ease, padding .3s ease, visibility .3s ease; backdrop-filter: blur(18px); }
   .mobile-nav.is-open { max-height: 360px; padding: 12px 20px 20px; visibility: visible; border-color: var(--line); opacity: 1; pointer-events: auto; }
   .mobile-nav a { display: flex; align-items: center; justify-content: space-between; padding: 16px 2px; border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 650; }
@@ -408,11 +411,13 @@ img { display: block; max-width: 100%; }
 @media (max-width: 560px) {
   .container { width: calc(100% - 32px); }
   .section { padding: 72px 0; }
-  .brand { font-size: 22px; }
-  .brand img { width: 34px; height: 34px; }
-  .nav-wrap { gap: 12px; }
-  .nav-actions { gap: 9px; }
-  .language-switch button { min-width: 24px; min-height: 44px; padding: 5px 6px; font-size: 10px; }
+  .brand { gap: 8px; font-size: 20px; }
+  .brand img { width: 30px; height: 30px; }
+  .nav-wrap { gap: 8px; }
+  .nav-actions { gap: 8px; }
+  .language-switch { padding: 2px; background: rgba(255, 255, 255, .72); }
+  .language-switch button { min-width: 26px; min-height: 32px; padding: 0 5px; font-size: 10px; line-height: 1; }
+  .menu-toggle { width: 38px; height: 38px; border-radius: 10px; }
   .hero { padding-top: 112px; }
   .hero h1 { margin-top: 20px; font-size: 45px; letter-spacing: -2.8px; }
   .hero-description { font-size: 14px; line-height: 1.8; }
@@ -479,6 +484,13 @@ img { display: block; max-width: 100%; }
   .footer-links { width: 100%; margin-left: 0; gap: 22px; }
   .footer-bottom { flex-wrap: wrap; gap: 10px 16px; line-height: 1.6; }
   .footer-bottom > a { margin-left: 0; }
+}
+
+@media (max-width: 380px) {
+  .brand { font-size: 18px; }
+  .brand img { width: 28px; height: 28px; }
+  .language-switch button { min-width: 24px; padding: 0 4px; }
+  .menu-toggle { width: 36px; height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

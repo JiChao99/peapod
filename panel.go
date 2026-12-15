@@ -1871,6 +1871,11 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 // renderCaptureAnchors keeps every page natively placed even when its normal
 // slot is scrolled outside the window. The invisible parent makes the native
 // placement inert; visible stage placements built later replace it.
+//
+// The anchors stay inside a zero-size in-flow box so they commit before the
+// stage's visible pages: MyGo layers web views in commit order, and an inert
+// anchor left above a visible page would show its unscaled page through that
+// page's hole once the page itself is dragged out of the canvas viewport.
 func (a *app) renderCaptureAnchors(c *ui.Context, st appState) {
 	if st.Status != "starting" && st.Status != "running" {
 		return
@@ -1884,14 +1889,16 @@ func (a *app) renderCaptureAnchors(c *ui.Context, st appState) {
 	}
 	a.mu.Unlock()
 	zoom := float64(c.Zoom())
-	for _, p := range pages {
-		nativeW, nativeH, _, _ := pageViewTransform(p, 1, 1)
-		ui.Box(c).Absolute().Left(panelWidth + stagePadding).Top(toolbarHeight + stagePadding).
-			Width(nativeW).Height(nativeH).Invisible().Children(func() {
-			ui.WebView(c, p.view).Absolute().Left(0).Top(0).Width(nativeW).Height(nativeH)
-		})
-		a.applyPageZoom(p.view, p, zoom)
-	}
+	ui.Box(c).Width(0).Height(0).Shrink(0).Children(func() {
+		for _, p := range pages {
+			nativeW, nativeH, _, _ := pageViewTransform(p, 1, 1)
+			ui.Box(c).Absolute().Left(panelWidth + stagePadding).Top(toolbarHeight + stagePadding).
+				Width(nativeW).Height(nativeH).Invisible().Children(func() {
+				ui.WebView(c, p.view).Absolute().Left(0).Top(0).Width(nativeW).Height(nativeH)
+			})
+			a.applyPageZoom(p.view, p, zoom)
+		}
+	})
 }
 
 // renderStartingStage fills the stage with a dimmed skeleton at the configured
