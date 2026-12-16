@@ -99,7 +99,10 @@ func FuzzCleanRecRelPath(f *testing.F) {
 		// result must always stay inside that directory.
 		base := filepath.Join(string(filepath.Separator), "sessions", "s1")
 		back, err := filepath.Rel(base, filepath.Join(base, got))
-		if err != nil || back == ".." || filepath.IsAbs(back) || strings.HasPrefix(back, ".."+string(filepath.Separator)) {
+		// Note: no filepath.IsAbs(back) here — a Windows file name like "0:\x"
+		// makes Rel return a drive-looking relative path that is still inside
+		// base; only a leading ".." actually escapes.
+		if err != nil || back == ".." || strings.HasPrefix(back, ".."+string(filepath.Separator)) {
 			t.Fatalf("cleanRecRelPath(%q) = %q escapes the session directory (rel %q, err %v)", rel, got, back, err)
 		}
 	})
