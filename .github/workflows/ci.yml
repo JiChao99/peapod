@@ -18,7 +18,34 @@ jobs:
           go-version-file: go.mod
       - run: go build ./...
       - run: go vet ./...
-      - run: go test ./...
+      - name: Test
+        if: runner.os != 'Linux'
+        run: go test ./...
+      - name: Test with coverage floor
+        if: runner.os == 'Linux'
+        run: |
+          go test -coverprofile=coverage.out ./...
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%", "", $3); print $3}')
+          echo "Total coverage: ${total}%"
+          awk -v c="$total" 'BEGIN { if (c + 0 < 45) { printf "coverage %s%% is below the 45%% floor\n", c; exit 1 } }'
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
   site:
     runs-on: ubuntu-latest
@@ -46,9 +73,18 @@ jobs:
           if (preview.readUInt32BE(16) !== 1920 || preview.readUInt32BE(20) !== 1032) {
             throw new Error('Product screenshot must remain 1920×1032');
           }
+          const previewWebp = readFileSync(resolve(root, 'site/assets/app-preview.webp'));
+          const riff = previewWebp.toString('ascii', 0, 4) === 'RIFF' && previewWebp.toString('ascii', 8, 12) === 'WEBP';
+          if (!riff) throw new Error('app-preview.webp must be a WebP image');
+          if (previewWebp.length >= preview.length * 0.5) throw new Error('app-preview.webp must be at least half the size of the PNG fallback');
+          if (!html.includes('srcset="site/assets/app-preview.webp"')) throw new Error('Landing page must serve the WebP product screenshot with a PNG fallback');
+          const og = readFileSync(resolve(root, 'site/assets/og-image.jpg'));
+          if (og[0] !== 0xff || og[1] !== 0xd8) throw new Error('site/assets/og-image.jpg must be a JPEG image');
+          if (og.length > 150 * 1024) throw new Error('og-image.jpg exceeds the 150 KiB social card budget');
           if (!/aspect-ratio:\s*80\s*\/\s*43/.test(css)) throw new Error('Product screenshot ratio must match its pixels');
           const refs = [
             ...[...html.matchAll(/(?:src|href)=["']([^"']+)["']/g)].map((m) => ({ ref: m[1], base: root })),
+            ...[...html.matchAll(/srcset=["']([^"']+)["']/g)].map((m) => ({ ref: m[1].split(/\s+/)[0], base: root })),
             ...[...css.matchAll(/url\(["']?([^"')]+)["']?\)/g)].map((m) => ({ ref: m[1], base: dirname(resolve(root, 'site/assets/site.css')) })),
           ].filter(({ ref }) => ref && !/^(?:https?:|mailto:|tel:|#|\/\/)/.test(ref));
           for (const { ref, base } of refs) {
