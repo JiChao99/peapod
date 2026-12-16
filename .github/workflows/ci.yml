@@ -76,7 +76,7 @@ jobs:
           const previewWebp = readFileSync(resolve(root, 'site/assets/app-preview.webp'));
           const riff = previewWebp.toString('ascii', 0, 4) === 'RIFF' && previewWebp.toString('ascii', 8, 12) === 'WEBP';
           if (!riff) throw new Error('app-preview.webp must be a WebP image');
-          if (previewWebp.length >= preview.length * 0.5) throw new Error('app-preview.webp must be at least half the size of the PNG fallback');
+          if (previewWebp.length >= preview.length * 0.5) throw new Error('app-preview.webp must be smaller than half the PNG fallback');
           if (!html.includes('srcset="site/assets/app-preview.webp"')) throw new Error('Landing page must serve the WebP product screenshot with a PNG fallback');
           const og = readFileSync(resolve(root, 'site/assets/og-image.jpg'));
           if (og[0] !== 0xff || og[1] !== 0xd8) throw new Error('site/assets/og-image.jpg must be a JPEG image');

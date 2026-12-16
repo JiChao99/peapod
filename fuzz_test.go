@@ -19,15 +19,17 @@ func FuzzParseVerificationNL(f *testing.F) {
 		"console clean",
 		"HTTP status 200",
 		"selector #total visible and text contains 42",
+		"\xa2包含 a",
 		"",
 		"...",
 	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
-		checks, _ := parseVerificationNL(text)
-		if len(checks) > 5 {
-			t.Fatalf("parseVerificationNL(%q) returned %d checks, want at most 5", text, len(checks))
+		// The parser returns unrecognized clauses verbatim (trimmed), so the
+		// reported clause must always be a substring of the input.
+		if _, bad := parseVerificationNL(text); bad != "" && !strings.Contains(text, bad) {
+			t.Fatalf("parseVerificationNL(%q) reported %q, which is not in the input", text, bad)
 		}
 	})
 }
@@ -67,8 +69,10 @@ func FuzzRenderTemplate(f *testing.F) {
 	f.Fuzz(func(t *testing.T, tmpl, rawVars string) {
 		vars, _ := parseVars(rawVars)
 		out, missing := renderTemplate(tmpl, vars)
-		if len(missing) > 0 && out == "" {
-			t.Fatalf("renderTemplate(%q) produced nothing with missing %v", tmpl, missing)
+		for _, name := range missing {
+			if !strings.Contains(out, "{"+name+"}") {
+				t.Fatalf("renderTemplate(%q) reported %q missing but left %q", tmpl, name, out)
+			}
 		}
 	})
 }
@@ -88,8 +92,15 @@ func FuzzCleanRecRelPath(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, rel string) {
 		got := cleanRecRelPath(rel)
-		if got == ".." || filepath.IsAbs(got) || strings.HasPrefix(got, ".."+string(filepath.Separator)) {
-			t.Fatalf("cleanRecRelPath(%q) escaped: %q", rel, got)
+		if got == "" {
+			return
+		}
+		// The viewer joins the cleaned path onto a session directory; the
+		// result must always stay inside that directory.
+		base := filepath.Join(string(filepath.Separator), "sessions", "s1")
+		back, err := filepath.Rel(base, filepath.Join(base, got))
+		if err != nil || back == ".." || filepath.IsAbs(back) || strings.HasPrefix(back, ".."+string(filepath.Separator)) {
+			t.Fatalf("cleanRecRelPath(%q) = %q escapes the session directory (rel %q, err %v)", rel, got, back, err)
 		}
 	})
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -29,22 +30,47 @@ func nlTrimValue(s string) string {
 func nlTrimClause(s string) string {
 	s = strings.TrimSpace(s)
 	s = strings.Trim(s, "，,。.")
-	lower := strings.ToLower(s)
 	for _, prefix := range []string{"当前页面", "本页面", "页面", "the page", "page"} {
-		if strings.HasPrefix(lower, prefix) {
+		if nlHasPrefixFold(s, prefix) {
 			s = strings.TrimSpace(s[len(prefix):])
 			s = strings.TrimLeft(s, " :：")
-			lower = strings.ToLower(s)
 			break
 		}
 	}
 	for _, prefix := range []string{"应该", "应当", "需要", "应", "must", "should"} {
-		if strings.HasPrefix(lower, prefix) {
+		if nlHasPrefixFold(s, prefix) {
 			s = strings.TrimSpace(s[len(prefix):])
 			break
 		}
 	}
 	return strings.TrimSpace(s)
+}
+
+// nlHasPrefixFold reports whether s starts with prefix, ignoring case, while
+// requiring the prefix to occupy the same byte length in s. Comparing the
+// original bytes with EqualFold (instead of testing and slicing s with offsets
+// derived from strings.ToLower(s)) keeps the slice bounds valid when Unicode
+// lowercasing changes byte lengths.
+func nlHasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// nlIndexFold returns the byte index of the first case-insensitive occurrence
+// of marker in s, or -1. The offset always indexes the original s, so slicing
+// s at it is safe even when Unicode lowercasing would change byte lengths.
+func nlIndexFold(s, marker string) int {
+	n := len(marker)
+	if n == 0 {
+		return 0
+	}
+	for i := 0; i+n <= len(s); {
+		if strings.EqualFold(s[i:i+n], marker) {
+			return i
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return -1
 }
 
 func nlTextOperator(op string) string {
@@ -133,7 +159,7 @@ func parseVerificationNL(text string) ([]verificationCheck, string) {
 		}
 		matched := false
 		for _, candidate := range textOps {
-			idx := strings.Index(lower, candidate.marker)
+			idx := nlIndexFold(clause, candidate.marker)
 			if idx < 0 {
 				continue
 			}

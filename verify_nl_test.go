@@ -45,6 +45,16 @@ func TestParseVerificationNLOperators(t *testing.T) {
 	}
 }
 
+// TestParseVerificationNLInvalidUTF8 guards against slicing the original clause
+// with an offset found in strings.ToLower(clause): invalid bytes can expand
+// under ToLower and previously pushed that index past the end of the clause.
+func TestParseVerificationNLInvalidUTF8(t *testing.T) {
+	checks, bad := parseVerificationNL("\xa2包含 a")
+	if bad != "" || len(checks) != 1 || checks[0] != (verificationCheck{Kind: "text", Operator: "contains", Value: "a"}) {
+		t.Fatalf("parse = %+v bad=%q", checks, bad)
+	}
+}
+
 func TestParseVerificationNLRejectsUnknownClause(t *testing.T) {
 	if _, bad := parseVerificationNL("包含 好的 且 做点别的"); bad == "" {
 		t.Fatal("unknown clause was silently dropped")

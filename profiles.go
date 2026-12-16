@@ -71,7 +71,9 @@ func writeProfileFile(name string, p profileData) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(root, "profile-*.json")
+	// The temp name stays outside the *.json files listProfiles reads, so a
+	// crash before the rename can never surface as a ghost profile.
+	f, err := os.CreateTemp(root, ".profile-*.tmp")
 	if err != nil {
 		return err
 	}
