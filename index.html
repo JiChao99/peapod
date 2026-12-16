@@ -5,10 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f7f1" />
     <meta name="color-scheme" content="light" />
-    <meta property="og:title" content="Peapod — Repeat less. Know more." data-i18n-content="page.title" />
-    <meta property="og:description" content="Repeat less. Know more. Run one flow across languages, environments, and devices — or check a single page — with evidence at every step." data-i18n-content="meta.description" />
-    <meta property="og:image" content="https://jichao99.github.io/peapod/site/assets/app-preview.png" />
-    <meta name="description" content="Repeat less. Know more. Run one flow across languages, environments, and devices — or check a single page — with evidence at every step." data-i18n-content="meta.description" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://jichao99.github.io/peapod/" />
+    <meta property="og:site_name" content="Peapod" />
+    <meta property="og:title" content="Peapod - Repeat less. Know more." data-i18n-content="page.title" />
+    <meta property="og:description" content="Repeat less. Know more. Run one flow across languages, environments, and devices - or check a single page - with evidence at every step." data-i18n-content="meta.description" />
+    <meta property="og:image" content="https://jichao99.github.io/peapod/site/assets/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Peapod - Repeat less. Know more." data-i18n-content="page.title" />
+    <meta name="twitter:description" content="Repeat less. Know more. Run one flow across languages, environments, and devices - or check a single page - with evidence at every step." data-i18n-content="meta.description" />
+    <meta name="twitter:image" content="https://jichao99.github.io/peapod/site/assets/og-image.jpg" />
+    <meta name="description" content="Repeat less. Know more. Run one flow across languages, environments, and devices - or check a single page - with evidence at every step." data-i18n-content="meta.description" />
+    <link rel="canonical" href="https://jichao99.github.io/peapod/" />
     <link rel="icon" type="image/png" href="assets/icon.png" />
     <title>Peapod — Repeat less. Know more.</title>
     <link rel="stylesheet" href="site/assets/site.css" />
@@ -153,7 +163,7 @@
             <h2 data-i18n="promo.title">One action. Every version in sync.</h2>
           </div>
           <div class="promo-frame reveal">
-            <video controls playsinline preload="metadata" poster="site/assets/peapod-promo-poster.jpg" width="1920" height="1080" aria-label="Peapod promo video" data-i18n-aria="promo.aria">
+            <video controls playsinline preload="none" poster="site/assets/peapod-promo-poster.jpg" width="1920" height="1080" aria-label="Peapod promo video" data-i18n-aria="promo.aria">
               <source src="site/assets/peapod-promo.mp4" type="video/mp4" />
             </video>
           </div>
@@ -169,7 +179,10 @@
 
           <div class="product-frame reveal">
             <div class="product-frame-bar"><span class="window-dots"><i></i><i></i><i></i></span><span data-i18n="product.preview">Real product preview</span><span class="frame-status"><i></i><span data-i18n="product.running">Task running</span></span></div>
-            <img src="site/assets/app-preview.png" alt="Peapod runs four locale variants of one store side by side in mobile mode with a 4/4 consistency count" data-i18n-alt="product.imageAlt" width="1920" height="1032" loading="lazy" />
+            <picture>
+              <source srcset="site/assets/app-preview.webp" type="image/webp" />
+              <img src="site/assets/app-preview.png" alt="Peapod runs four locale variants of one store side by side in mobile mode with a 4/4 consistency count" data-i18n-alt="product.imageAlt" width="1920" height="1032" loading="lazy" />
+            </picture>
             <div class="image-callout callout-locale"><svg class="icon"><use href="#i-globe"/></svg><span data-i18n="product.locale">4 languages, one pass</span></div>
             <div class="image-callout callout-record"><svg class="icon"><use href="#i-camera"/></svg><span data-i18n="product.record">Actions & screenshots, captured</span></div>
           </div>
