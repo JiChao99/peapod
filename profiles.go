@@ -60,15 +60,35 @@ func profilePath(name string) string {
 	return filepath.Join(profilesRoot(), sanitizeFileName(name)+".json")
 }
 
+// writeProfileFile writes the profile atomically (temp file + rename) so a
+// crash mid-write can never leave a truncated profile behind.
 func writeProfileFile(name string, p profileData) error {
-	if err := os.MkdirAll(profilesRoot(), 0o755); err != nil {
+	root := profilesRoot()
+	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(profilePath(name), data, 0o644)
+	f, err := os.CreateTemp(root, "profile-*.json")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, profilePath(name))
 }
 
 func readProfileFile(name string) (profileData, error) {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -621,7 +622,9 @@ func (r *recorder) finish() {
 		summary["sessionError"] = r.sessionErr.Error()
 	}
 	if data, err := json.MarshalIndent(summary, "", "  "); err == nil {
-		_ = os.WriteFile(filepath.Join(r.dir, "summary.json"), data, 0o644)
+		if err := os.WriteFile(filepath.Join(r.dir, "summary.json"), data, 0o644); err != nil {
+			log.Printf("write recording summary: %v", err)
+		}
 	}
 	if dispatched > 0 {
 		r.a.setNoticeOpenKey("success", "notice.recordSaved", r.dir, true, dispatched)

@@ -769,18 +769,6 @@ func looksLikeLocale(seg string) bool {
 	return true
 }
 
-// uniquePageName keeps generated names distinct against the rows already in
-// the form (and earlier rows of the same bulk batch).
-func (a *app) uniquePageName(name string) string {
-	used := map[string]bool{}
-	for _, cfg := range a.configs {
-		if n := strings.TrimSpace(cfg.name); n != "" {
-			used[n] = true
-		}
-	}
-	return uniqueName(baseName(name), used)
-}
-
 func baseName(name string) string {
 	if name == "" {
 		return "page"

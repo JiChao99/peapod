@@ -41,7 +41,6 @@ func nlTrimClause(s string) string {
 	for _, prefix := range []string{"应该", "应当", "需要", "应", "must", "should"} {
 		if strings.HasPrefix(lower, prefix) {
 			s = strings.TrimSpace(s[len(prefix):])
-			lower = strings.ToLower(s)
 			break
 		}
 	}
