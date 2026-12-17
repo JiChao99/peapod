@@ -30,7 +30,7 @@ func TestRenderTemplate(t *testing.T) {
 	if out != "https://a.com/en" || len(missing) != 0 {
 		t.Fatalf("render = %q, %v", out, missing)
 	}
-	out, missing = renderTemplate("https://{host}/{lang}", map[string]string{"host": "a.com"})
+	_, missing = renderTemplate("https://{host}/{lang}", map[string]string{"host": "a.com"})
 	if len(missing) != 1 || missing[0] != "lang" {
 		t.Fatalf("missing = %v", missing)
 	}

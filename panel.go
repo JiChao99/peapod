@@ -252,7 +252,7 @@ func (a *app) applySyncToggles() {
 	}
 	a.mu.Unlock()
 	if changed {
-		a.win.Invalidate()
+		a.invalidate()
 	}
 }
 
