@@ -108,6 +108,24 @@ go tool mygo dev    # or run in development mode
 go tool mygo build  # or package installers into build/
 ```
 
+## Verify downloads
+
+Release assets carry a [GitHub build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), and `SHA256SUMS` is signed keylessly with [cosign](https://docs.sigstore.dev/). Verification is optional but recommended before running an installer:
+
+```sh
+# Confirm the file was built by this repository's release workflow (GitHub CLI 2.49+)
+gh attestation verify peapod-setup-<version>-amd64.exe --repo JiChao99/peapod
+
+# Verify the signed checksums, then check the downloaded files against them
+cosign verify-blob SHA256SUMS \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
+```
+
+The attestation step also covers `SHA256SUMS` and its cosign bundle. Replace the tag pattern in `--certificate-identity-regexp` with the exact release tag (for example `@refs/tags/v0.19.3`) to require that specific release. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
+
 ## Let an AI agent drive it (MCP)
 
 When Peapod starts, it serves a Streamable-HTTP MCP endpoint on a random `127.0.0.1` port. A new bearer token is generated for each run, and both the endpoint and token are written to a discovery file that only your user can read:

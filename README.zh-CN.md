@@ -108,6 +108,24 @@ go tool mygo dev    # 或以开发模式运行
 go tool mygo build  # 或打包安装包到 build/
 ```
 
+## 校验下载文件
+
+Release 资产附带 [GitHub 构建来源证明（build provenance attestation）](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)，`SHA256SUMS` 使用 [cosign](https://docs.sigstore.dev/) 无密钥签名。校验是可选的，但建议在运行安装包前执行：
+
+```sh
+# 确认文件由本仓库的 release 工作流构建（需要 GitHub CLI 2.49+）
+gh attestation verify peapod-setup-<version>-amd64.exe --repo JiChao99/peapod
+
+# 验证已签名的校验和，再用它核对下载的文件
+cosign verify-blob SHA256SUMS \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
+```
+
+来源证明同样覆盖 `SHA256SUMS` 及其 cosign bundle。把 `--certificate-identity-regexp` 中的 tag 前缀替换为具体版本（例如 `@refs/tags/v0.19.3`）可要求精确匹配该版本。Windows 上可用 `Get-FileHash <文件> -Algorithm SHA256`（或 `certutil -hashfile <文件> SHA256`）核对单个文件的哈希。
+
 ## 让 AI agent 来操作（MCP）
 
 Peapod 启动后，会在 `127.0.0.1` 的随机端口上提供 Streamable-HTTP MCP 端点。每次运行都会生成新的 bearer token，端点地址和 token 一起写入一个只有当前用户可读的发现文件：

@@ -113,6 +113,24 @@ go tool mygo dev    # 開発モードで実行
 go tool mygo build  # インストーラーを build/ にパッケージ化
 ```
 
+## ダウンロードの検証
+
+リリース成果物には [GitHub のビルド来歴証明（build provenance attestation）](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) が付与され、`SHA256SUMS` は [cosign](https://docs.sigstore.dev/) でキーレス署名されています。検証は任意ですが、インストーラーを実行する前に確認することをおすすめします：
+
+```sh
+# このリポジトリのリリースワークフローでビルドされたことを確認（GitHub CLI 2.49+）
+gh attestation verify peapod-setup-<version>-amd64.exe --repo JiChao99/peapod
+
+# 署名済みチェックサムを検証し、ダウンロードしたファイルを照合
+cosign verify-blob SHA256SUMS \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
+```
+
+ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。`--certificate-identity-regexp` のタグ部分を具体的なタグ（例：`@refs/tags/v0.19.3`）に置き換えると、そのリリースに限定して検証できます。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
+
 ## AI エージェントに操作を任せる（MCP）
 
 Peapod の起動時、`127.0.0.1` のランダムなポートで Streamable-HTTP MCP エンドポイントを提供します。実行ごとに新しい bearer token を生成し、エンドポイントと token を現在のユーザーだけが読める接続情報ファイルに書き込みます。
