@@ -80,7 +80,7 @@ func TestMacOSWorkflowContract(t *testing.T) {
 		t.Errorf("build-macos.yml must collect an app archive and DMG in dist, got %q", collect.Run)
 	}
 	upload := findStep(macos.Jobs["build"], "Upload macOS packages")
-	if upload.Uses != "actions/upload-artifact@v4" {
+	if upload.Uses != "actions/upload-artifact@v7" {
 		t.Errorf("build-macos.yml upload step uses %q", upload.Uses)
 	}
 	if uploadPath := stringValue(upload.With["path"]); uploadPath != "dist/*" {
