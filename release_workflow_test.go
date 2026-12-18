@@ -18,12 +18,14 @@ type workflowDefinition struct {
 		} `yaml:"pull_request"`
 		WorkflowDispatch yaml.Node `yaml:"workflow_dispatch"`
 	} `yaml:"on"`
-	Jobs map[string]workflowJob `yaml:"jobs"`
+	Permissions map[string]string      `yaml:"permissions"`
+	Jobs        map[string]workflowJob `yaml:"jobs"`
 }
 
 type workflowJob struct {
-	RunsOn   string `yaml:"runs-on"`
-	Strategy struct {
+	RunsOn      string            `yaml:"runs-on"`
+	Permissions map[string]string `yaml:"permissions"`
+	Strategy    struct {
 		Matrix struct {
 			OS      []string                  `yaml:"os"`
 			Include []workflowMatrixDimension `yaml:"include"`
@@ -38,12 +40,13 @@ type workflowMatrixDimension struct {
 }
 
 type workflowStep struct {
-	Name string            `yaml:"name"`
-	If   string            `yaml:"if"`
-	Run  string            `yaml:"run"`
-	Uses string            `yaml:"uses"`
-	Env  map[string]string `yaml:"env"`
-	With map[string]any    `yaml:"with"`
+	Name             string            `yaml:"name"`
+	If               string            `yaml:"if"`
+	Run              string            `yaml:"run"`
+	Uses             string            `yaml:"uses"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Env              map[string]string `yaml:"env"`
+	With             map[string]any    `yaml:"with"`
 }
 
 func TestMacOSWorkflowContract(t *testing.T) {
@@ -129,6 +132,74 @@ func TestMacOSWorkflowContract(t *testing.T) {
 	}
 	if !jobHasRun(release.Jobs["release"], "sha256sum --binary -- * > SHA256SUMS") {
 		t.Error("release.yml must generate SHA256SUMS")
+	}
+}
+
+func TestReleaseVerificationContract(t *testing.T) {
+	release := readWorkflowForTest(t, "release.yml")
+	if len(release.Permissions) != 1 || release.Permissions["contents"] != "read" {
+		t.Errorf("release.yml top-level permissions = %v, want only contents: read", release.Permissions)
+	}
+	if perms := release.Jobs["build"].Permissions; len(perms) != 0 {
+		t.Errorf("release.yml build job must not request job-level permissions, got %v", perms)
+	}
+	job := release.Jobs["release"]
+	for scope, want := range map[string]string{
+		"contents":     "write",
+		"id-token":     "write",
+		"attestations": "write",
+	} {
+		if got := job.Permissions[scope]; got != want {
+			t.Errorf("release job permission %s = %q, want %q", scope, got, want)
+		}
+	}
+	if len(job.Permissions) != 3 {
+		t.Errorf("release job permissions = %v, want only contents, id-token, attestations", job.Permissions)
+	}
+
+	steps := job.Steps
+	findStep := func(match func(workflowStep) bool) int {
+		for i, step := range steps {
+			if match(step) {
+				return i
+			}
+		}
+		return -1
+	}
+	checks := []struct {
+		name  string
+		index int
+	}{
+		{"SHA256SUMS generation", findStep(func(step workflowStep) bool {
+			return strings.Contains(step.Run, "sha256sum --binary -- * > SHA256SUMS")
+		})},
+		{"cosign installer", findStep(func(step workflowStep) bool {
+			return strings.HasPrefix(step.Uses, "sigstore/cosign-installer@v")
+		})},
+		{"cosign sign-blob", findStep(func(step workflowStep) bool {
+			return strings.Contains(step.Run, "cosign sign-blob") &&
+				strings.Contains(step.Run, "--bundle SHA256SUMS.sigstore.json") &&
+				strings.HasSuffix(strings.TrimSpace(step.Run), " SHA256SUMS") &&
+				step.WorkingDirectory == "dist"
+		})},
+		{"artifact attestation", findStep(func(step workflowStep) bool {
+			return strings.HasPrefix(step.Uses, "actions/attest-build-provenance@v") &&
+				stringValue(step.With["subject-path"]) == "dist/*"
+		})},
+		{"GitHub Release publish", findStep(func(step workflowStep) bool {
+			return strings.Contains(step.Run, "gh release create")
+		})},
+	}
+	for _, check := range checks {
+		if check.index < 0 {
+			t.Fatalf("release.yml release job is missing the %s step", check.name)
+		}
+	}
+	for i := 1; i < len(checks); i++ {
+		if checks[i-1].index >= checks[i].index {
+			t.Errorf("release.yml step %q (index %d) must come before %q (index %d)",
+				checks[i-1].name, checks[i-1].index, checks[i].name, checks[i].index)
+		}
 	}
 }
 
