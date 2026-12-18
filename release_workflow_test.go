@@ -18,7 +18,8 @@ type workflowDefinition struct {
 		} `yaml:"pull_request"`
 		WorkflowDispatch yaml.Node `yaml:"workflow_dispatch"`
 	} `yaml:"on"`
-	Jobs map[string]workflowJob `yaml:"jobs"`
+	Permissions map[string]string      `yaml:"permissions"`
+	Jobs        map[string]workflowJob `yaml:"jobs"`
 }
 
 type workflowJob struct {
@@ -39,12 +40,13 @@ type workflowMatrixDimension struct {
 }
 
 type workflowStep struct {
-	Name string            `yaml:"name"`
-	If   string            `yaml:"if"`
-	Run  string            `yaml:"run"`
-	Uses string            `yaml:"uses"`
-	Env  map[string]string `yaml:"env"`
-	With map[string]any    `yaml:"with"`
+	Name             string            `yaml:"name"`
+	If               string            `yaml:"if"`
+	Run              string            `yaml:"run"`
+	Uses             string            `yaml:"uses"`
+	WorkingDirectory string            `yaml:"working-directory"`
+	Env              map[string]string `yaml:"env"`
+	With             map[string]any    `yaml:"with"`
 }
 
 func TestMacOSWorkflowContract(t *testing.T) {
@@ -135,6 +137,12 @@ func TestMacOSWorkflowContract(t *testing.T) {
 
 func TestReleaseVerificationContract(t *testing.T) {
 	release := readWorkflowForTest(t, "release.yml")
+	if len(release.Permissions) != 1 || release.Permissions["contents"] != "read" {
+		t.Errorf("release.yml top-level permissions = %v, want only contents: read", release.Permissions)
+	}
+	if perms := release.Jobs["build"].Permissions; len(perms) != 0 {
+		t.Errorf("release.yml build job must not request job-level permissions, got %v", perms)
+	}
 	job := release.Jobs["release"]
 	for scope, want := range map[string]string{
 		"contents":     "write",
@@ -144,6 +152,9 @@ func TestReleaseVerificationContract(t *testing.T) {
 		if got := job.Permissions[scope]; got != want {
 			t.Errorf("release job permission %s = %q, want %q", scope, got, want)
 		}
+	}
+	if len(job.Permissions) != 3 {
+		t.Errorf("release job permissions = %v, want only contents, id-token, attestations", job.Permissions)
 	}
 
 	steps := job.Steps
@@ -168,7 +179,8 @@ func TestReleaseVerificationContract(t *testing.T) {
 		{"cosign sign-blob", findStep(func(step workflowStep) bool {
 			return strings.Contains(step.Run, "cosign sign-blob") &&
 				strings.Contains(step.Run, "--bundle SHA256SUMS.sigstore.json") &&
-				strings.Contains(step.Run, " SHA256SUMS")
+				strings.HasSuffix(strings.TrimSpace(step.Run), " SHA256SUMS") &&
+				step.WorkingDirectory == "dist"
 		})},
 		{"artifact attestation", findStep(func(step workflowStep) bool {
 			return strings.HasPrefix(step.Uses, "actions/attest-build-provenance@v") &&

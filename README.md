@@ -110,21 +110,23 @@ go tool mygo build  # or package installers into build/
 
 ## Verify downloads
 
-Release assets carry a [GitHub build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), and `SHA256SUMS` is signed keylessly with [cosign](https://docs.sigstore.dev/). Verification is optional but recommended before running an installer:
+Release assets are covered by a [GitHub build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), and `SHA256SUMS` is signed keylessly with [cosign](https://docs.sigstore.dev/). Verification is optional but recommended before running an installer. Download `SHA256SUMS` and `SHA256SUMS.sigstore.json` from the release alongside the files you want to check:
 
 ```sh
 # Confirm the file was built by this repository's release workflow (GitHub CLI 2.49+)
-gh attestation verify peapod-setup-<version>-amd64.exe --repo JiChao99/peapod
+gh attestation verify peapod-setup-<version>-amd64.exe \
+  --repo JiChao99/peapod \
+  --signer-workflow JiChao99/peapod/.github/workflows/release.yml
 
 # Verify the signed checksums, then check the downloaded files against them
 cosign verify-blob SHA256SUMS \
   --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-The attestation step also covers `SHA256SUMS` and its cosign bundle. Replace the tag pattern in `--certificate-identity-regexp` with the exact release tag (for example `@refs/tags/v0.19.3`) to require that specific release. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
+The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.3'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
 
 ## Let an AI agent drive it (MCP)
 

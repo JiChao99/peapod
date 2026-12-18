@@ -115,21 +115,23 @@ go tool mygo build  # インストーラーを build/ にパッケージ化
 
 ## ダウンロードの検証
 
-リリース成果物には [GitHub のビルド来歴証明（build provenance attestation）](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) が付与され、`SHA256SUMS` は [cosign](https://docs.sigstore.dev/) でキーレス署名されています。検証は任意ですが、インストーラーを実行する前に確認することをおすすめします：
+すべてのリリース成果物は [GitHub のビルド来歴証明（build provenance attestation）](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) の対象で、`SHA256SUMS` は [cosign](https://docs.sigstore.dev/) でキーレス署名されています。検証は任意ですが、インストーラーを実行する前に確認することをおすすめします。Release から `SHA256SUMS`、`SHA256SUMS.sigstore.json`、検証したいファイルを一緒にダウンロードしてください：
 
 ```sh
 # このリポジトリのリリースワークフローでビルドされたことを確認（GitHub CLI 2.49+）
-gh attestation verify peapod-setup-<version>-amd64.exe --repo JiChao99/peapod
+gh attestation verify peapod-setup-<version>-amd64.exe \
+  --repo JiChao99/peapod \
+  --signer-workflow JiChao99/peapod/.github/workflows/release.yml
 
 # 署名済みチェックサムを検証し、ダウンロードしたファイルを照合
 cosign verify-blob SHA256SUMS \
   --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。`--certificate-identity-regexp` のタグ部分を具体的なタグ（例：`@refs/tags/v0.19.3`）に置き換えると、そのリリースに限定して検証できます。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
+ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。特定のリリースだけを許可するには、正規表現を `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.3'` に置き換えます。`--ignore-missing`（GNU coreutils）はダウンロード済みのファイルだけを検証します。macOS の `shasum` はこのオプションに対応していないため、全アセットをダウンロードするか、`SHA256SUMS` から自分のファイルの行だけを抜き出してから `shasum -a 256 -c` を実行してください。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
 
 ## AI エージェントに操作を任せる（MCP）
 

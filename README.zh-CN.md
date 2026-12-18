@@ -110,21 +110,23 @@ go tool mygo build  # 或打包安装包到 build/
 
 ## 校验下载文件
 
-Release 资产附带 [GitHub 构建来源证明（build provenance attestation）](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations)，`SHA256SUMS` 使用 [cosign](https://docs.sigstore.dev/) 无密钥签名。校验是可选的，但建议在运行安装包前执行：
+所有 Release 资产都受 [GitHub 构建来源证明（build provenance attestation）](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) 覆盖，`SHA256SUMS` 使用 [cosign](https://docs.sigstore.dev/) 无密钥签名。校验是可选的，但建议在运行安装包前执行。请从 Release 同时下载 `SHA256SUMS`、`SHA256SUMS.sigstore.json` 以及要校验的文件：
 
 ```sh
 # 确认文件由本仓库的 release 工作流构建（需要 GitHub CLI 2.49+）
-gh attestation verify peapod-setup-<version>-amd64.exe --repo JiChao99/peapod
+gh attestation verify peapod-setup-<version>-amd64.exe \
+  --repo JiChao99/peapod \
+  --signer-workflow JiChao99/peapod/.github/workflows/release.yml
 
 # 验证已签名的校验和，再用它核对下载的文件
 cosign verify-blob SHA256SUMS \
   --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github\.com/JiChao99/peapod/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-sha256sum --check SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-来源证明同样覆盖 `SHA256SUMS` 及其 cosign bundle。把 `--certificate-identity-regexp` 中的 tag 前缀替换为具体版本（例如 `@refs/tags/v0.19.3`）可要求精确匹配该版本。Windows 上可用 `Get-FileHash <文件> -Algorithm SHA256`（或 `certutil -hashfile <文件> SHA256`）核对单个文件的哈希。
+来源证明同样覆盖 `SHA256SUMS` 及其 cosign bundle。若要只接受某一个具体版本，把正则替换为 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.3'`。`--ignore-missing`（GNU coreutils）只校验已下载的文件；macOS 上的 `shasum` 不支持该参数，需要下载全部资产，或先把 `SHA256SUMS` 中自己文件的几行筛出来再运行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <文件> -Algorithm SHA256`（或 `certutil -hashfile <文件> SHA256`）核对单个文件的哈希。
 
 ## 让 AI agent 来操作（MCP）
 
