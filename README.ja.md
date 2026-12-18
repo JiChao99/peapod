@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.3 は、1つのウィンドウで1〜10個のページを開きます（単一ページの確認にも多ページの比較にも対応）。**メインページ**でクリック、入力、スクロール、送信を行うと、ほかのページが同じ操作を順番にリアルタイムで再生します。各ページを異なる言語、ドメイン、環境に向ければ、同じフローをすべてのバージョンで同時に進めながら、スクリーンショットと再生可能なスクリプトを残せます。Windows ではページごとにオフライン、遅延、帯域幅制限も個別にシミュレートできます。
+Peapod v0.19.4 は、1つのウィンドウで1〜10個のページを開きます（単一ページの確認にも多ページの比較にも対応）。**メインページ**でクリック、入力、スクロール、送信を行うと、ほかのページが同じ操作を順番にリアルタイムで再生します。各ページを異なる言語、ドメイン、環境に向ければ、同じフローをすべてのバージョンで同時に進めながら、スクリーンショットと再生可能なスクリプトを残せます。Windows ではページごとにオフライン、遅延、帯域幅制限も個別にシミュレートできます。
 
 [MyGo](https://github.com/egoist/mygo) を使ったネイティブの Go アプリで、UI には [Lobe MyGo](https://github.com/lobehub/lobe-mygo) のコンポーネントを採用しています（Lobe UI デザイン言語のネイティブ Go 実装）。単一の実行ファイルで配布され、ブラウザーを同梱せず、システムの WebView を直接利用します。
 
@@ -131,7 +131,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。特定のリリースだけを許可するには、正規表現を `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.3'` に置き換えます。`--ignore-missing`（GNU coreutils）はダウンロード済みのファイルだけを検証します。macOS の `shasum` はこのオプションに対応していないため、全アセットをダウンロードするか、`SHA256SUMS` から自分のファイルの行だけを抜き出してから `shasum -a 256 -c` を実行してください。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
+ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。特定のリリースだけを許可するには、正規表現を `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.4'` に置き換えます。`--ignore-missing`（GNU coreutils）はダウンロード済みのファイルだけを検証します。macOS の `shasum` はこのオプションに対応していないため、全アセットをダウンロードするか、`SHA256SUMS` から自分のファイルの行だけを抜き出してから `shasum -a 256 -c` を実行してください。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
 
 ## AI エージェントに操作を任せる（MCP）
 
