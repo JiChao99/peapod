@@ -7,7 +7,7 @@ replace github.com/egoist/mygo => github.com/JiChao99/mygo v0.10.0-jichao.2
 require (
 	github.com/egoist/mygo v0.10.0
 	github.com/lobehub/lobe-mygo v0.0.0-20261116124832-d88b4ad7f238
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/image v0.49.0
 	gopkg.in/yaml.v3 v3.0.1
 )
