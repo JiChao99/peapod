@@ -107,7 +107,7 @@ func TestEvidenceScanMergesKinds(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(verDir, verificationHTMLName), []byte("<html>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	items := scanEvidence()
+	items := scanEvidence("en")
 	kinds := map[string]bool{}
 	for _, item := range items {
 		kinds[item.Kind] = true

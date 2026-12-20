@@ -160,6 +160,7 @@ MCP navigation to localhost, loopback, private, link-local or mDNS addresses is 
 - **Verification is intentionally lightweight.** Checks wait for bounded page conditions and compare results; they do not add checkpoint sync, a general test DSL or a full browser automation runner.
 - **Screenshots need a visible, unminimized window.** The webview stops rendering while Peapod is minimized, so captures time out until the window is restored. Pages keep their configured native resolution while the preview is visually scaled, so recording no longer switches the stage layout.
 - **Navigation follow stays on the primary's host.** Followers don't follow links to other sites, by design.
+- **Native `confirm`/`prompt` on followers.** Synchronized and replayed followers auto-accept `confirm` and return the default for `prompt` (recording the native popup text without blocking); the primary page still shows the real dialog for your own clicks. If you cancel a confirm on the primary, use **Realign** on the follower afterwards.
 - **Links that open a new window or tab are blocked**, since popups are disabled.
 - **Windows gets the most runtime testing.** macOS and Linux build and pass CI, and macOS publishes a Universal DMG built on a macOS runner. The macOS real-device capability matrix is still pending.
 - **macOS packages are ad-hoc signed and not notarized.** Gatekeeper may block them until Developer ID signing and notarization are configured; see [TODO](docs/TODO.md).

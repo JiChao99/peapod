@@ -351,10 +351,42 @@ func loadRecDetail(dir string, shotLimit int) (*recDetail, error) {
 				step.shots = append(step.shots, recStepShot{name: name, path: filepath.Join(stepDir, e.Name())})
 			}
 		}
+		orderRecShots(step.shots, meta.pages)
 		d.steps = append(d.steps, step)
 	}
 	d.dialogs = loadRecDialogs(dir)
 	return d, nil
+}
+
+// orderRecShots keeps a step's thumbnails in the task's page order rather
+// than the directory's alphabetical order, so en-us / zh-cn / ja-jp / ko-kr
+// read left to right as configured. Duplicate page names get the recorder's
+// _2, _3 suffix.
+func orderRecShots(shots []recStepShot, pages []string) {
+	if len(shots) < 2 || len(pages) == 0 {
+		return
+	}
+	rank := make(map[string]int, len(pages))
+	used := make(map[string]int, len(pages))
+	for i, page := range pages {
+		stem := sanitizeFileName(page)
+		used[stem]++
+		if used[stem] > 1 {
+			stem = fmt.Sprintf("%s_%d", stem, used[stem])
+		}
+		rank[stem] = i
+	}
+	sort.SliceStable(shots, func(i, j int) bool {
+		ri, iok := rank[shots[i].name]
+		rj, jok := rank[shots[j].name]
+		if iok && jok {
+			return ri < rj
+		}
+		if iok != jok {
+			return iok
+		}
+		return shots[i].name < shots[j].name
+	})
 }
 
 // loadRecDialogs reads dialogs.jsonl, tolerating an absent file (older
@@ -1035,7 +1067,11 @@ func fileURL(path string) string {
 
 // recToggleButton is the stage toolbar switch into the recordings browser.
 func (a *app) recToggleButton(c *ui.Context, tk *theme.Tokens) {
-	b := ui.ButtonBase(c).Label(a.tr("ui.rec.toggle")).Tooltip(a.tr("ui.rec.toggle")).Size(40, 40).Center().
+	label := a.tr("ui.rec.toggle")
+	if a.recView.open {
+		label = a.tr("rec.close")
+	}
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(40, 40).Center().
 		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer)
 	if a.recView.open {
 		b.TextColor(tk.Primary).Background(tk.PrimaryFillTertiary)

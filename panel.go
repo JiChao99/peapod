@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,15 @@ func (a *app) view(c *ui.Context) {
 	a.reseedViewMode()
 
 	st := a.snapshot()
+	// A recording summary was just written: reload an open recordings browser
+	// so the session stops reading as live and picks up its final counts.
+	a.mu.Lock()
+	refreshRec := a.recRefreshPending
+	a.recRefreshPending = false
+	a.mu.Unlock()
+	if refreshRec && a.recView.open {
+		a.refreshRecList()
+	}
 	// A status change resets the setup form's scroll to the top so the user is
 	// never left scrolled mid-form after idle→starting→running→idle.
 	if st.Status != a.lastStatus {
@@ -163,6 +173,7 @@ func (a *app) view(c *ui.Context) {
 		})
 	})
 
+	a.renderStopConfirm(c, tk)
 	a.renderReplayConfirm(c, tk)
 	a.renderProfileOverwrite(c, tk)
 	a.renderProfileDelete(c, tk)
@@ -336,7 +347,11 @@ func (a *app) renderSyncErrorBar(c *ui.Context, tk *theme.Tokens, st appState) {
 		Background(tk.ErrorFillTertiary).Border(1, tk.Error).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, lucide.TriangleAlert()).FontSize(15).TextColor(tk.Error).Shrink(0)
-			ui.Text(c, a.tr("ui.syncErrorsCount", len(st.Errors))).FontSize(13).Bold().TextColor(tk.Error).Grow(1).MinWidth(0)
+			label := a.tr("ui.syncErrorsCount", len(st.Errors))
+			if len(st.Errors) == 1 {
+				label = a.tr("ui.syncErrorsCountOne")
+			}
+			ui.Text(c, label).FontSize(13).Bold().TextColor(tk.Error).Grow(1).MinWidth(0)
 		})
 		for _, e := range st.Errors {
 			e := e
@@ -379,12 +394,26 @@ func (a *app) renderNotice(c *ui.Context, tk *theme.Tokens, st appState) {
 	case "success":
 		accent, icon = tk.Success, lucide.CircleCheck()
 	}
+	// Keep long artifact paths in the tooltip and the footer compact: the Open
+	// button already carries the full path, and a wrapped 5-line absolute path
+	// otherwise pushes the primary action off-screen.
+	display := text
+	if st.NoticePath != "" {
+		if base := filepath.Base(st.NoticePath); base != "" && base != "." && base != string(filepath.Separator) {
+			if shortened := strings.ReplaceAll(text, st.NoticePath, base); shortened != text {
+				display = shortened
+			}
+		}
+	}
 	ui.Row(c).Gap(8).AlignItems(ui.Start).AlignSelf(ui.Stretch).Padding(10, 12).
 		Radius(tk.BorderRadius).Background(theme.Mix(tk.BgContainer, accent, 0.08)).Children(func() {
 		ui.Row(c).Height(18).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Icon(c, icon).FontSize(15).TextColor(accent)
 		})
-		ui.Text(c, text).FontSize(12).TextColor(tk.Text).Wrap().Grow(1).MinWidth(0)
+		body := ui.Text(c, display).FontSize(12).TextColor(tk.Text).Wrap().Grow(1).MinWidth(0)
+		if display != text {
+			body.Tooltip(text)
+		}
 		if st.NoticePath != "" {
 			label := a.tr("ui.openReport")
 			if st.NoticePathIsDir {
@@ -538,14 +567,46 @@ func (a *app) renderReplay(c *ui.Context, tk *theme.Tokens, rp *replayState) {
 					reason = a.tr("ui.replay.taskStopped")
 				}
 				msg = a.tr("ui.replay.stopped", rp.Done, rp.Total, reason)
+			} else if rp.Failed > 0 {
+				status, color = feedback.ProgressException, tk.Warning
 			}
 			ui.Text(c, msg).FontSize(13).Bold().TextColor(color).Wrap()
+			if rp.Failed > 0 {
+				failMsg := a.tr("ui.replay.failedMany", rp.Failed)
+				if rp.Failed == 1 {
+					failMsg = a.tr("ui.replay.failedOne")
+				}
+				ui.Text(c, failMsg).FontSize(12).TextColor(tk.Warning).Wrap()
+			}
 			feedback.Progress(c, pct, feedback.ProgressProps{Status: status, Size: theme.Small, ShowInfo: true})
 		}
 		if rp.Skipped > 0 {
 			ui.Text(c, a.tr("ui.replay.skipped", rp.Skipped)).FontSize(12).TextColor(tk.Warning).Wrap()
 		}
 	})
+}
+
+// renderStopConfirm is the stop confirmation modal. It is painted at the root
+// layer after the panel and stage: a Modal rendered inside the panel is
+// committed before a stage overlay (recordings, verify, flow, evidence, diff),
+// which then wins hit-testing and swallows clicks on the confirm buttons.
+func (a *app) renderStopConfirm(c *ui.Context, tk *theme.Tokens) {
+	if !a.confirmStop {
+		return
+	}
+	if feedback.Modal(c, &a.confirmStop, feedback.ModalProps{
+		Title:      a.tr("ui.stop.confirm.title"),
+		OkText:     a.tr("ui.stop.confirm.ok"),
+		CancelText: a.tr("ui.cancel"),
+		Width:      420,
+	}, func() {
+		ui.Text(c, a.tr("ui.stop.confirm.body")).FontSize(13).TextColor(tk.TextSecondary).Wrap()
+	}) {
+		a.confirmStop = false
+		if err := a.stopTask(); err != nil {
+			a.setNoticeErr(err.Error())
+		}
+	}
 }
 
 // renderReplayConfirm gates a replay whose primary has drifted from the recorded
@@ -633,20 +694,9 @@ func (a *app) panelAction(c *ui.Context, tk *theme.Tokens, st appState) {
 	case "running":
 		// Stop sits where Start was, so it must not look like Start: an outlined
 		// danger button reads as the destructive action even before the confirm.
+		// The confirm modal itself is rendered at the root in view() after the
+		// stage, so an open stage overlay cannot sit on top of its buttons.
 		a.dangerButton(c, tk, a.tr("ui.stop"), func() { a.confirmStop = true })
-		if feedback.Modal(c, &a.confirmStop, feedback.ModalProps{
-			Title:      a.tr("ui.stop.confirm.title"),
-			OkText:     a.tr("ui.stop.confirm.ok"),
-			CancelText: a.tr("ui.cancel"),
-			Width:      420,
-		}, func() {
-			ui.Text(c, a.tr("ui.stop.confirm.body")).FontSize(13).TextColor(tk.TextSecondary).Wrap()
-		}) {
-			a.confirmStop = false
-			if err := a.stopTask(); err != nil {
-				a.setNoticeErr(err.Error())
-			}
-		}
 	case "stopping":
 		action.Button(c, a.tr("ui.stopping"), action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
 			AlignSelf(ui.Stretch).Disabled(true)
@@ -795,6 +845,9 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		if templateHelp {
 			a.helpText(c, tk, "url.template", "ui.template.hint")
 		}
+	}
+	if a.templateMode() && a.migrateConfigsIntoTemplate() {
+		a.setNoticeOKKey("notice.templateMigrated")
 	}
 	// Re-validate while any field is flagged so a corrected value clears its own
 	// outline (and the scroll target advances to the next failing field).
@@ -1142,13 +1195,15 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 				Invalid: a.fieldErr["vars:"+cfg.id] != ""}).Label(a.tr("ui.vars"))
 			a.fieldErrorText(c, tk, "vars:"+cfg.id)
 		}
+		urlLabel := a.tr("ui.page.urlLabel")
 		if a.templateMode() {
 			// In template mode this input holds a path, not a URL. Say so with a
 			// persistent label: the placeholder is gone as soon as a value lands.
 			a.fieldLabel(c, tk, a.tr("ui.page.path"))
+			urlLabel = a.tr("ui.page.path")
 		}
 		field.Input(c, &cfg.url, field.InputProps{Placeholder: a.urlPlaceholder(i), Variant: field.InputFilled,
-			Invalid: a.fieldErr["page:"+cfg.id] != ""}).Label(a.tr("ui.page.urlLabel"))
+			Invalid: a.fieldErr["page:"+cfg.id] != ""}).Label(urlLabel)
 		a.fieldErrorText(c, tk, "page:"+cfg.id)
 		if !a.professionalMode && !a.templateMode() {
 			return
@@ -1826,35 +1881,24 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 					display.Tag(c, a.tr("ui.consistency.tag", ok, total), display.TagProps{Color: display.TagWarning, Size: theme.Small, Round: true})
 				}
 			}
+			// Keep the toolbar's button count and order stable while an overlay is
+			// open: toggles stay in place (active state highlights the open view)
+			// and clicking the active one closes it, so buttons never jump under
+			// the pointer and a tooltip always names the button beneath it.
 			a.recToggleButton(c, tk)
-			if !a.recView.open {
-				a.iconButton(c, tk, lucide.ShieldCheck(), a.tr("ui.verify"), func() { a.toggleVerification() })
+			verifyLabel := a.tr("ui.verify")
+			if a.verifyView.open {
+				verifyLabel = a.tr("ui.verify.close")
 			}
-			if st.Status == "running" && !a.recView.open && !a.verifyView.open {
+			a.toggleIconButton(c, tk, lucide.ShieldCheck(), verifyLabel, a.verifyView.open, func() { a.toggleVerification() })
+			if st.Status == "running" {
 				a.renderFlowToggleButton(c, tk)
 			}
-			if !a.recView.open && !a.verifyView.open {
-				a.renderEvidenceButton(c, tk)
-			}
-			if st.Status == "running" && !a.recView.open && !a.verifyView.open {
+			a.renderEvidenceButton(c, tk)
+			if st.Status == "running" {
 				a.renderPageDiffButton(c, tk)
 			}
-			if a.recView.open {
-				a.iconButton(c, tk, lucide.X(), a.tr("rec.close"), func() { a.toggleRecordings() })
-			}
-			if a.verifyView.open {
-				a.iconButton(c, tk, lucide.X(), a.tr("ui.verify.close"), func() { a.toggleVerification() })
-			}
-			if a.flowView.open {
-				a.iconButton(c, tk, lucide.X(), a.tr("flow.close"), func() { a.toggleFlowTimeline() })
-			}
-			if a.evidenceView.open {
-				a.iconButton(c, tk, lucide.X(), a.tr("evidence.close"), func() { a.toggleEvidence() })
-			}
-			if a.diffView.open {
-				a.iconButton(c, tk, lucide.X(), a.tr("pagediff.close"), func() { a.togglePageDiff() })
-			}
-			if !a.recView.open && !a.verifyView.open && !a.flowView.open && !a.evidenceView.open && !a.diffView.open && activeView != nil {
+			if activeView != nil {
 				if free {
 					a.iconButton(c, tk, lucide.Maximize2(), a.tr("ui.canvas.fit"), func() { a.fitCanvasLayout(all) })
 					a.iconButton(c, tk, lucide.Scan(), a.tr("ui.canvas.reset"), func() { a.resetCanvasLayout(all) })
@@ -1880,7 +1924,7 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 		} else if a.verifyView.open {
 			a.renderVerificationOverlay(c, tk, st, barH)
 		} else if a.flowView.open {
-			a.renderFlowOverlay(c, tk, barH)
+			a.renderFlowOverlay(c, tk, barH, st.Recording)
 		} else if a.evidenceView.open {
 			a.renderEvidenceOverlay(c, tk, barH)
 		} else if a.diffView.open {
@@ -2384,6 +2428,22 @@ func (a *app) iconButton(c *ui.Context, tk *theme.Tokens, svg *ui.SVG, label str
 	}
 	b.Children(func() { ui.Icon(c, svg).FontSize(16) })
 	if !off && b.Clicked() {
+		onClick()
+	}
+}
+
+// toggleIconButton is a toolbar icon that both opens and closes its overlay;
+// the active state stays visibly highlighted at a fixed position.
+func (a *app) toggleIconButton(c *ui.Context, tk *theme.Tokens, svg *ui.SVG, label string, active bool, onClick func()) {
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(40, 40).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextSecondary)
+	if active {
+		b.TextColor(tk.Primary).Background(tk.PrimaryFillTertiary)
+	} else if b.Hovered() {
+		b.TextColor(tk.Primary).Background(tk.FillTertiary)
+	}
+	b.Children(func() { ui.Icon(c, svg).FontSize(16) })
+	if b.Clicked() {
 		onClick()
 	}
 }

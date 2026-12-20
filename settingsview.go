@@ -81,7 +81,7 @@ func (a *app) renderSettings(c *ui.Context, tk *theme.Tokens) {
 						settingsToggle(c, tk, a.tr("ui.settings.mcpWarnPrivate"), &a.settingsDraft.MCPWarnPrivate)
 						settingsLabel(c, tk, a.tr("ui.settings.mcpAllowlist"))
 						field.TextArea(c, &a.settingsDraft.MCPPrivateAllowlist, field.TextAreaProps{
-							Placeholder: a.tr("ui.settings.mcpAllowlistHint"),
+							Placeholder: a.tr("ui.settings.mcpAllowlistPlaceholder"),
 							MinRows:     2,
 							MaxRows:     4,
 							Variant:     field.InputOutlined,

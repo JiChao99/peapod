@@ -220,6 +220,9 @@ func (a *app) renderRecentTasks(c *ui.Context, tk *theme.Tokens) {
 						mode = a.tr("ui.viewMode.free")
 					}
 					meta := a.tr("ui.recent.meta", len(rt.Profile.Pages), mode)
+					if len(rt.Profile.Pages) == 1 {
+						meta = a.tr("ui.recent.metaOne", mode)
+					}
 					if len(rt.Profile.Pages) > 0 {
 						meta += " · " + rt.Profile.Pages[0].URL
 					}

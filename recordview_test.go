@@ -586,3 +586,24 @@ func TestDeleteRecSessionRefusesLive(t *testing.T) {
 	}
 	a.deleteRecSession("") // empty dir is a no-op, not a RemoveAll("")
 }
+
+func TestOrderRecShotsFollowsPageOrder(t *testing.T) {
+	shots := []recStepShot{
+		{name: "a-second"},
+		{name: "b-third"},
+		{name: "z-first"},
+		{name: "z-first_2"},
+		{name: "orphan"},
+	}
+	orderRecShots(shots, []string{"z-first", "z-first", "a-second", "b-third"})
+	got := make([]string, len(shots))
+	for i, s := range shots {
+		got[i] = s.name
+	}
+	want := []string{"z-first", "z-first_2", "a-second", "b-third", "orphan"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ordered shots = %v, want %v", got, want)
+		}
+	}
+}

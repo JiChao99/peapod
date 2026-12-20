@@ -294,12 +294,16 @@ func (a *app) pausePage(p *pageRecord, op operation, cause error) {
 		a.mu.Unlock()
 		return
 	}
+	wasPaused := p.status == "paused"
 	p.status = "paused"
 	p.lastError = &syncError{
 		TargetID:  p.id,
 		Operation: op.Type,
 		Code:      errorCode(cause),
 		Message:   cause.Error(),
+	}
+	if !wasPaused && a.replay != nil && a.replay.active && a.replay.taskID == a.taskID {
+		a.replay.failed++
 	}
 	a.mu.Unlock()
 	a.pushState()

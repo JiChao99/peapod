@@ -52,9 +52,6 @@ func TestDialogPreloadReportsPopups(t *testing.T) {
 		`[role="status"]`,
 		"MutationObserver",
 		"characterData: true",
-		"wrapNative('alert', 'alert')",
-		"wrapNative('confirm', 'confirm')",
-		"wrapNative('prompt', 'prompt')",
 		"MAX_TEXT = 4000",
 	} {
 		if !strings.Contains(s, want) {
@@ -63,6 +60,35 @@ func TestDialogPreloadReportsPopups(t *testing.T) {
 	}
 	// A page id is %q-quoted, so a quote in it cannot break out of the literal.
 	if got := dialogPreload(`p"x`); !strings.Contains(got, `"p\"x"`) {
+		t.Fatalf("page id not escaped: %q", got)
+	}
+	// Native dialogs are wrapped by capturePreload on every page; wrapping them
+	// here too would double-report their text during recording.
+	if strings.Contains(s, "wrapNative(") {
+		t.Error("dialog preload should not wrap native dialogs a second time")
+	}
+}
+
+// TestCapturePreloadNativeDialogs: every page reports native dialogs even when
+// recording is off, and a replayed operation must not block on the native
+// dialog — followers and peapod_replay run under __syncReplaying.
+func TestCapturePreloadNativeDialogs(t *testing.T) {
+	s := capturePreload("p2")
+	for _, want := range []string{
+		`"p2"`,
+		"Sync.Dialog",
+		"wrapNativeDialog('alert', 'alert')",
+		"wrapNativeDialog('confirm', 'confirm')",
+		"wrapNativeDialog('prompt', 'prompt')",
+		"window.__syncReplaying",
+		"if (kind === 'confirm') return true",
+		"if (kind === 'prompt')",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("capture preload missing %q", want)
+		}
+	}
+	if got := capturePreload(`p"x`); !strings.Contains(got, `"p\"x"`) {
 		t.Fatalf("page id not escaped: %q", got)
 	}
 }

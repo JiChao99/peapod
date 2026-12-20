@@ -47,7 +47,7 @@ func parseArtifactTime(name string, fallback time.Time) time.Time {
 // scanEvidence merges the three artifact roots into one newest-first timeline.
 // It reads only small metadata files, never page screenshots, so opening the
 // panel stays cheap regardless of how many captures exist.
-func scanEvidence() []evidenceItem {
+func scanEvidence(lang string) []evidenceItem {
 	root := evidenceRoot()
 	var out []evidenceItem
 
@@ -74,7 +74,7 @@ func scanEvidence() []evidenceItem {
 						n++
 					}
 				}
-				meta = fmt.Sprintf("%d PNG", n)
+				meta = trLang(lang, "evidence.pngCount", n)
 			}
 			out = append(out, evidenceItem{Kind: "screenshot", Title: e.Name(), Path: dir, IsDir: true, At: at, Meta: meta})
 		}
@@ -83,7 +83,7 @@ func scanEvidence() []evidenceItem {
 	for _, m := range scanRecordings(recordingsRoot()) {
 		out = append(out, evidenceItem{
 			Kind: "recording", Title: m.title(), Path: m.dir, IsDir: true,
-			At: m.startedAt, Meta: recMetaLine(m, "en"),
+			At: m.startedAt, Meta: recMetaLine(m, lang),
 		})
 	}
 
@@ -111,7 +111,14 @@ func scanEvidence() []evidenceItem {
 					if t := parseRecTime(rep.EndedAt); !t.IsZero() {
 						at = t.Local()
 					}
-					meta = fmt.Sprintf("%s · %d pages", rep.Status, len(rep.Pages))
+					status := rep.Status
+					switch rep.Status {
+					case "pass":
+						status = trLang(lang, "ui.verify.pass")
+					case "fail":
+						status = trLang(lang, "ui.verify.fail")
+					}
+					meta = trLang(lang, "evidence.verifyMeta", status, len(rep.Pages))
 				}
 			}
 			if _, err := os.Stat(filepath.Join(dir, verificationHTMLName)); err == nil {
@@ -130,7 +137,7 @@ func scanEvidence() []evidenceItem {
 }
 
 func (a *app) refreshEvidence() {
-	a.evidenceView.items = scanEvidence()
+	a.evidenceView.items = scanEvidence(a.currentLang())
 }
 
 func (a *app) toggleEvidence() {
@@ -235,5 +242,9 @@ func (a *app) renderEvidenceOverlay(c *ui.Context, tk *theme.Tokens, barH float3
 }
 
 func (a *app) renderEvidenceButton(c *ui.Context, tk *theme.Tokens) {
-	a.iconButton(c, tk, lucide.Files(), a.tr("evidence.toggle"), func() { a.toggleEvidence() })
+	label := a.tr("evidence.toggle")
+	if a.evidenceView.open {
+		label = a.tr("evidence.close")
+	}
+	a.toggleIconButton(c, tk, lucide.Files(), label, a.evidenceView.open, func() { a.toggleEvidence() })
 }

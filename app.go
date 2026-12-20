@@ -364,6 +364,10 @@ type app struct {
 	// the setup form: touched only on the main thread in view().
 	recView    recBrowser
 	verifyView verificationView
+	// recRefreshPending is set when a recording summary lands; view() refreshes
+	// an already-open recordings browser so its live badge/summary update.
+	// Guarded by mu.
+	recRefreshPending bool
 }
 
 func newApp() *app {
@@ -915,6 +919,9 @@ func (a *app) buildRequest() (startRequest, error) {
 			base = originOf(raw)
 			plainURLs = append(plainURLs, raw)
 		} else {
+			if rawPath := strings.TrimSpace(cfg.url); strings.HasPrefix(strings.ToLower(rawPath), "http://") || strings.HasPrefix(strings.ToLower(rawPath), "https://") {
+				return startRequest{}, a.fieldError("page:"+cfg.id, a.tr("err.templatePathURL"))
+			}
 			vars, bad := parseVars(cfg.vars)
 			if bad != "" {
 				return startRequest{}, a.fieldError("vars:"+cfg.id, a.tr("err.vars", a.cfgName(cfg, i), bad))
@@ -1401,6 +1408,9 @@ func (a *app) publishNotice(msg, kind, tag, path string, isDir bool, key string,
 	a.noticeTag = tag
 	a.noticePath = path
 	a.noticePathIsDir = isDir
+	if key == "notice.recordSaved" {
+		a.recRefreshPending = true
+	}
 	a.noticeSeq++
 	seq := a.noticeSeq
 	a.mu.Unlock()
@@ -1948,7 +1958,7 @@ func (a *app) snapshot() appState {
 		st.RecordDir = r.dir
 	}
 	if rp := a.replay; rp != nil {
-		st.Replay = &replayState{Active: rp.active, Done: rp.done, Total: rp.total, Skipped: rp.skipped, Error: rp.err}
+		st.Replay = &replayState{Active: rp.active, Done: rp.done, Total: rp.total, Skipped: rp.skipped, Failed: rp.failed, Error: rp.err}
 	}
 	st.Verification = a.verification
 	st.VerifyBusy = a.verificationBusy

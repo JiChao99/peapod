@@ -289,7 +289,25 @@ func (a *app) pageDiffState() ([]pageDiffSnapshot, map[string][]byte, bool, stri
 }
 
 func (a *app) renderPageDiffButton(c *ui.Context, tk *theme.Tokens) {
-	a.iconButton(c, tk, lucide.GitCompareArrows(), a.tr("pagediff.toggle"), func() { a.togglePageDiff() })
+	label := a.tr("pagediff.toggle")
+	if a.diffView.open {
+		label = a.tr("pagediff.close")
+	}
+	a.toggleIconButton(c, tk, lucide.GitCompareArrows(), label, a.diffView.open, func() { a.togglePageDiff() })
+}
+
+// scrollPageDiff moves the horizontal card strip by one card (or back) so
+// pages beyond the window edge stay discoverable without a visible scrollbar.
+func (a *app) scrollPageDiff(dx float32) {
+	x := a.diffView.scroll.X + dx
+	if x < 0 {
+		x = 0
+	}
+	if maxX := a.diffView.scroll.MaxX; maxX > 0 && x > maxX {
+		x = maxX
+	}
+	a.diffView.scroll.X = x
+	a.invalidate()
 }
 
 func (a *app) renderPageDiffOverlay(c *ui.Context, tk *theme.Tokens, barH float32) {
@@ -314,6 +332,14 @@ func (a *app) renderPageDiffOverlay(c *ui.Context, tk *theme.Tokens, barH float3
 						summary = a.tr("pagediff.summaryDiff", diff.DifferentCount, len(diff.Pages))
 					}
 					ui.Text(c, summary).FontSize(12).TextColor(tk.TextSecondary).Grow(1).MinWidth(0).SingleLine()
+					if len(diff.Pages) > 1 {
+						a.iconButton(c, tk, lucide.ChevronLeft(), a.tr("pagediff.scrollPrev"), func() {
+							a.scrollPageDiff(-(pageDiffCardW + 12))
+						})
+						a.iconButton(c, tk, lucide.ChevronRight(), a.tr("pagediff.scrollNext"), func() {
+							a.scrollPageDiff(pageDiffCardW + 12)
+						})
+					}
 					if action.Button(c, a.tr("pagediff.onlyDiff"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
 						a.diffView.onlyDiff = !a.diffView.onlyDiff
 					}

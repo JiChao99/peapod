@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -152,8 +153,9 @@ func TestReplayDelayFromMs(t *testing.T) {
 func ptr(v float64) *float64 { return &v }
 
 // startFakeWorkers drains each page's queue like the real replay workers;
-// replayOnce is a no-op without a view, which is enough for settle logic.
-func startFakeWorkers(t *testing.T, a *app) {
+// replayOnce is a no-op without a view, which is enough for settle logic. The
+// returned function reports how many operations each page worker popped.
+func startFakeWorkers(t *testing.T, a *app) func() map[string]int {
 	t.Helper()
 	a.mu.Lock()
 	pages := make([]*pageRecord, 0, len(a.order))
@@ -161,8 +163,23 @@ func startFakeWorkers(t *testing.T, a *app) {
 		pages = append(pages, a.pages[id])
 	}
 	a.mu.Unlock()
+	var mu sync.Mutex
+	counts := map[string]int{}
 	for _, p := range pages {
-		go a.replayWorker(p)
+		p := p
+		go func() {
+			for {
+				op, ok := p.queue.pop()
+				if !ok {
+					a.invalidate()
+					return
+				}
+				mu.Lock()
+				counts[p.id]++
+				mu.Unlock()
+				a.replayOnce(p, op)
+			}
+		}()
 	}
 	t.Cleanup(func() {
 		a.mu.Lock()
@@ -174,10 +191,20 @@ func startFakeWorkers(t *testing.T, a *app) {
 		}
 		a.mu.Unlock()
 	})
+	return func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make(map[string]int, len(counts))
+		for k, v := range counts {
+			out[k] = v
+		}
+		return out
+	}
 }
 
 func TestReplayDispatchesEveryPage(t *testing.T) {
 	a := runningFixture(t)
+	dispatched := startFakeWorkers(t, a)
 	path := writeScript(t, 2)
 	n, err := a.startReplay(path, 0)
 	if err != nil || n != 2 {
@@ -192,12 +219,10 @@ func TestReplayDispatchesEveryPage(t *testing.T) {
 		t.Fatalf("replay state = %+v", st.Replay)
 	}
 	// Unlike peapod_send_operation, replay drives the primary too.
+	counts := dispatched()
 	for _, id := range []string{"p1", "p2"} {
-		a.mu.Lock()
-		queued := a.pages[id].queue.len()
-		a.mu.Unlock()
-		if queued != 2 {
-			t.Fatalf("page %s queued %d ops, want 2", id, queued)
+		if counts[id] != 2 {
+			t.Fatalf("page %s executed %d ops, want 2", id, counts[id])
 		}
 	}
 }
@@ -302,6 +327,7 @@ func TestReplaySkipsIneligiblePages(t *testing.T) {
 			a.mu.Lock()
 			mute(a.pages["p2"])
 			a.mu.Unlock()
+			dispatched := startFakeWorkers(t, a)
 			path := writeScript(t, 2)
 			if _, err := a.startReplay(path, 0); err != nil {
 				t.Fatalf("startReplay: %v", err)
@@ -314,11 +340,9 @@ func TestReplaySkipsIneligiblePages(t *testing.T) {
 			if st.Replay.Done != 2 || st.Replay.Total != 2 || st.Replay.Skipped != 2 || st.Replay.Error != "" {
 				t.Fatalf("replay state = %+v, want done 2/2 skipped 2", st.Replay)
 			}
-			a.mu.Lock()
-			q1, q2 := a.pages["p1"].queue.len(), a.pages["p2"].queue.len()
-			a.mu.Unlock()
-			if q1 != 2 || q2 != 0 {
-				t.Fatalf("queues = %d/%d, want 2/0 (ineligible page untouched)", q1, q2)
+			counts := dispatched()
+			if counts["p1"] != 2 || counts["p2"] != 0 {
+				t.Fatalf("executed = %v, want p1=2 p2=0 (ineligible page untouched)", counts)
 			}
 		})
 	}
@@ -431,5 +455,40 @@ func TestFinishReplayRunNoticeGuard(t *testing.T) {
 	a.finishReplayRun(rp, "")
 	if a.notice != "" || a.noticeTag != "" {
 		t.Fatalf("late replay resurrected a notice cleanup dropped: %q tag=%q", a.notice, a.noticeTag)
+	}
+}
+
+// TestReplayCountsPausedPages: a page that pauses because a replayed operation
+// failed is counted in replay.failed and turns the result notice into a warning
+// instead of a green completion.
+func TestReplayCountsPausedPages(t *testing.T) {
+	a := runningFixture(t)
+	startFakeWorkers(t, a)
+	path := writeScript(t, 3)
+	if _, err := a.startReplay(path, 100*time.Millisecond); err != nil {
+		t.Fatalf("startReplay: %v", err)
+	}
+	a.mu.Lock()
+	rp := a.replay
+	p2 := a.pages["p2"]
+	a.mu.Unlock()
+	a.pausePage(p2, operation{Type: "click"}, fmt.Errorf("NOT_FOUND"))
+	waitFor(t, "replay completion", func() bool {
+		st := a.snapshot()
+		return st.Replay != nil && !st.Replay.Active
+	})
+	st := a.snapshot()
+	if st.Replay.Failed != 1 {
+		t.Fatalf("replay failed = %d, want 1 (%+v)", st.Replay.Failed, st.Replay)
+	}
+	a.mu.Lock()
+	kind := a.noticeKind
+	errText := rp.err
+	a.mu.Unlock()
+	if errText != "" {
+		t.Fatalf("replay error = %q, want empty for paused page", errText)
+	}
+	if kind != "warning" {
+		t.Fatalf("notice kind = %q, want warning", kind)
 	}
 }
