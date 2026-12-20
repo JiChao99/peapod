@@ -43,6 +43,10 @@ const navBarrier = "__follow_nav__"
 // the follow navigation before letting the queue drain again.
 const navBarrierTimeout = 8 * time.Second
 
+// replayLoadWait bounds how long a replayed operation waits for a page that is
+// mid-navigation to finish loading before it is treated as a failed step.
+const replayLoadWait = 8 * time.Second
+
 // validateOperation mirrors the host policy: known type, a bounded selector,
 // and a bounded value.
 func validateOperation(op *operation) error {
@@ -95,9 +99,11 @@ func (a *app) replayWorker(p *pageRecord) {
 		}
 		if op.Type == navBarrier {
 			a.applyNavBarrier(p)
+			p.queue.finish()
 			continue
 		}
 		a.replayOnce(p, op)
+		p.queue.finish()
 		if p.queue.len() == 0 && !p.replaying {
 			// The last queued step finished: let the panel drop the syncing tag.
 			a.invalidate()
@@ -108,16 +114,41 @@ func (a *app) replayWorker(p *pageRecord) {
 // replayOnce resolves the anchor then performs the operation on a target page.
 // A failure pauses that page until the user reloads it.
 func (a *app) replayOnce(p *pageRecord, op operation) {
-	a.mu.Lock()
-	// A loading page is mid-navigation (reload / back-to-variant-home); replaying
-	// a queued op now would hit the old document, so drop it like a paused page.
-	paused := p.status == "paused" || p.status == "loading" || !p.syncOn || p.closed
-	view := p.view
-	if !paused && view != nil {
-		p.replaying = true
+	var view *mygo.WebView
+	deadline := time.Now().Add(replayLoadWait)
+	for {
+		a.mu.Lock()
+		if p.closed || !p.syncOn || p.status == "paused" {
+			a.mu.Unlock()
+			return
+		}
+		replaying := a.replay != nil && a.replay.active && a.replay.taskID == a.taskID
+		if p.status != "loading" {
+			view = p.view
+			if view != nil {
+				p.replaying = true
+			}
+			a.mu.Unlock()
+			break
+		}
+		if !replaying {
+			// Ordinary mirroring drops an op that lands while the follower is
+			// mid-navigation rather than applying the old document's action to the
+			// new one.
+			a.mu.Unlock()
+			return
+		}
+		expired := time.Now().After(deadline)
+		a.mu.Unlock()
+		if expired {
+			// A page still loading after the bounded wait must not silently drop
+			// this step while replay reports success.
+			a.pausePage(p, op, fmt.Errorf("page did not finish loading"))
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
-	a.mu.Unlock()
-	if paused || view == nil {
+	if view == nil {
 		return
 	}
 	defer a.finishReplay(p, op)

@@ -20,6 +20,11 @@ func migrateURLIntoTemplate(tmpl, rawURL string) (varsText, path string, ok bool
 	if tmpl == "" || rawURL == "" {
 		return "", "", false
 	}
+	// Scheme matching is case-insensitive in URLs; normalize an uppercase
+	// HTTP(S) scheme so it still matches a lowercase template literal.
+	if i := strings.Index(rawURL, "://"); i > 0 {
+		rawURL = strings.ToLower(rawURL[:i]) + rawURL[i:]
+	}
 	locs := placeholderRe.FindAllStringSubmatchIndex(tmpl, -1)
 	if len(locs) == 0 {
 		return "", "", false

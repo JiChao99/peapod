@@ -274,7 +274,7 @@ func (a *app) waitReplayQueues(rp *replayRun) string {
 			if p == nil || p.closed || !p.syncOn || p.status == "paused" {
 				continue
 			}
-			if p.replaying || (p.queue != nil && p.queue.len() > 0) {
+			if p.replaying || (p.queue != nil && p.queue.busy()) {
 				busy = true
 				break
 			}

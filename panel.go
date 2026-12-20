@@ -1899,14 +1899,15 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 				a.renderPageDiffButton(c, tk)
 			}
 			if activeView != nil {
+				overlayOpen := a.recView.open || a.verifyView.open || a.flowView.open || a.evidenceView.open || a.diffView.open
 				if free {
-					a.iconButton(c, tk, lucide.Maximize2(), a.tr("ui.canvas.fit"), func() { a.fitCanvasLayout(all) })
-					a.iconButton(c, tk, lucide.Scan(), a.tr("ui.canvas.reset"), func() { a.resetCanvasLayout(all) })
-					a.iconButton(c, tk, lucide.Image(), a.tr("ui.canvas.shot"), func() { a.screenshotCanvas() }, st.ShotBusy)
+					a.iconButton(c, tk, lucide.Maximize2(), a.tr("ui.canvas.fit"), func() { a.fitCanvasLayout(all) }, overlayOpen)
+					a.iconButton(c, tk, lucide.Scan(), a.tr("ui.canvas.reset"), func() { a.resetCanvasLayout(all) }, overlayOpen)
+					a.iconButton(c, tk, lucide.Image(), a.tr("ui.canvas.shot"), func() { a.screenshotCanvas() }, st.ShotBusy || overlayOpen)
 				}
-				a.iconButton(c, tk, lucide.Camera(), a.tr("ui.shotAll"), func() { a.screenshotAll() }, st.ShotBusy)
+				a.iconButton(c, tk, lucide.Camera(), a.tr("ui.shotAll"), func() { a.screenshotAll() }, st.ShotBusy || overlayOpen)
 				a.iconButton(c, tk, lucide.RefreshCw(), a.tr("ui.reload"), func() { a.reloadPage(st.ActiveID) },
-					st.PrimaryOnly && activeRec != nil && !activeRec.isPrimary)
+					overlayOpen || (st.PrimaryOnly && activeRec != nil && !activeRec.isPrimary))
 			}
 		})
 

@@ -197,3 +197,10 @@ func TestCurrentLangConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRecentMetaOneFormatting(t *testing.T) {
+	got := trLang("en", "ui.recent.metaOne", 1, "Desktop (one at a time)")
+	if got != "1 page · Desktop (one at a time)" {
+		t.Fatalf("metaOne = %q", got)
+	}
+}

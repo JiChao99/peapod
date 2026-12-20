@@ -314,3 +314,10 @@ func TestBuildRequestTemplateRejectsFullURLInPath(t *testing.T) {
 		t.Fatalf("buildRequest error = %v, want template path error", err)
 	}
 }
+
+func TestMigrateURLTemplateSchemeCaseInsensitive(t *testing.T) {
+	vars, path, ok := migrateURLIntoTemplate("https://{host}/{lang}", "HTTPS://Example.COM/en/")
+	if !ok || vars != "host=Example.COM, lang=en" || path != "/" {
+		t.Fatalf("migrate uppercase scheme = %q, %q, %v", vars, path, ok)
+	}
+}

@@ -178,6 +178,7 @@ func startFakeWorkers(t *testing.T, a *app) func() map[string]int {
 				counts[p.id]++
 				mu.Unlock()
 				a.replayOnce(p, op)
+				p.queue.finish()
 			}
 		}()
 	}
