@@ -50,6 +50,9 @@ type opQueue struct {
 	// lastStream is when the last input/scroll popped, the pace clock. Discrete
 	// operations do not touch it, so a click never delays the next keystroke.
 	lastStream time.Time
+	// inFlight counts operations popped for processing but not yet finished, so
+	// replay completion cannot slip into the gap between pop and replaying=true.
+	inFlight int
 }
 
 func newOpQueue(delay time.Duration) *opQueue {
@@ -117,9 +120,26 @@ func (q *opQueue) pop() (operation, bool) {
 		if op.Type == "input" || op.Type == "scroll" {
 			q.lastStream = time.Now()
 		}
+		q.inFlight++
 		q.mu.Unlock()
 		return op, true
 	}
+}
+
+// finish marks one popped operation as fully processed by its worker.
+func (q *opQueue) finish() {
+	q.mu.Lock()
+	if q.inFlight > 0 {
+		q.inFlight--
+	}
+	q.mu.Unlock()
+}
+
+// busy reports whether any operation is queued or being processed.
+func (q *opQueue) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.ops) > 0 || q.inFlight > 0
 }
 
 // len reports the pending operation count (barriers included).

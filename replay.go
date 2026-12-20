@@ -22,6 +22,11 @@ const maxScriptBytes = 10 << 20
 // land between steps; callers can override it (0 = as fast as the queues allow).
 const defaultReplayDelay = 500 * time.Millisecond
 
+// replayDrainTimeout bounds the wait for queued replay operations to finish
+// executing after the last step was dispatched, so replay.active=false means
+// executed (or failed), not merely enqueued.
+const replayDrainTimeout = 15 * time.Second
+
 // submitDedupeWindow bounds how close an op must be to the click that caused it
 // for a captured submit to count as the same user action.
 const submitDedupeWindow = 1500 * time.Millisecond
@@ -108,6 +113,7 @@ type replayRun struct {
 	total    int
 	done     int
 	skipped  int
+	failed   int // pages paused by a replay failure while this run was active
 	active   bool
 	err      string
 	quit     chan struct{}
@@ -137,6 +143,7 @@ type replayState struct {
 	Done    int    `json:"done"`
 	Total   int    `json:"total"`
 	Skipped int    `json:"skipped,omitempty"`
+	Failed  int    `json:"failed,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
@@ -235,7 +242,56 @@ func (a *app) runReplay(rp *replayRun, ops []operation, delay time.Duration) {
 			}
 		}
 	}
+	if errMsg := a.waitReplayQueues(rp); errMsg != "" {
+		a.finishReplayRun(rp, errMsg)
+		return
+	}
 	a.finishReplayRun(rp, "")
+}
+
+// waitReplayQueues waits until every eligible page has executed its queued
+// replay operations (or paused), so completion and failure counts are settled
+// before the run reports active=false. It returns a cancellation reason when
+// the run was cancelled or the task stopped during the wait.
+func (a *app) waitReplayQueues(rp *replayRun) string {
+	deadline := time.Now().Add(replayDrainTimeout)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-rp.quit:
+			return "cancelled"
+		default:
+		}
+		a.mu.Lock()
+		if a.taskID != rp.taskID || a.status != "running" {
+			a.mu.Unlock()
+			return "task stopped"
+		}
+		busy := false
+		for _, id := range a.order {
+			p := a.pages[id]
+			if p == nil || p.closed || !p.syncOn || p.status == "paused" {
+				continue
+			}
+			if p.replaying || (p.queue != nil && p.queue.busy()) {
+				busy = true
+				break
+			}
+		}
+		a.mu.Unlock()
+		if !busy {
+			return ""
+		}
+		if time.Now().After(deadline) {
+			return ""
+		}
+		select {
+		case <-rp.quit:
+			return "cancelled"
+		case <-ticker.C:
+		}
+	}
 }
 
 // enqueueReplayOp queues one replay operation without capacity drops: while
@@ -274,7 +330,7 @@ func (a *app) finishReplayRun(rp *replayRun, errMsg string) {
 	a.mu.Lock()
 	rp.active = false
 	rp.err = errMsg
-	done, total := rp.done, rp.total
+	done, total, failed := rp.done, rp.total, rp.failed
 	// Only touch the notice if it still belongs to this replay, and write it in
 	// the same critical section: a notice landing between the check and the
 	// write must not be clobbered, and cleanup's reset must not be undone.
@@ -282,7 +338,16 @@ func (a *app) finishReplayRun(rp *replayRun, errMsg string) {
 		msg, kind := errMsg, "error"
 		switch errMsg {
 		case "":
-			msg, kind = a.tr("ui.replay.done", done, total), "success"
+			if failed > 0 {
+				kind = "warning"
+				if failed == 1 {
+					msg = a.tr("notice.replayFailedOne")
+				} else {
+					msg = a.tr("notice.replayFailedMany", failed)
+				}
+			} else {
+				msg, kind = a.tr("ui.replay.done", done, total), "success"
+			}
 		case "cancelled", "task stopped":
 			// Cancel/stop need no notice — the panel's replay result line states them.
 			msg, kind = "", ""

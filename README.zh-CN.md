@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.4 在一个窗口里同时打开 1–10 个页面（既支持单页快速检查，也支持多页变体对照）。你在**主页面**上点击、输入、滚动、提交，其余页面会按相同顺序实时回放这些操作。把各个页面指向不同的语言、域名或环境，一条流程就能在所有变体上同时走一遍，并留下截图和可回放的脚本。Windows 还支持为每页独立模拟离线、延迟和带宽限制。
+Peapod v0.19.5 在一个窗口里同时打开 1–10 个页面（既支持单页快速检查，也支持多页变体对照）。你在**主页面**上点击、输入、滚动、提交，其余页面会按相同顺序实时回放这些操作。把各个页面指向不同的语言、域名或环境，一条流程就能在所有变体上同时走一遍，并留下截图和可回放的脚本。Windows 还支持为每页独立模拟离线、延迟和带宽限制。
 
 这是一款基于 [MyGo](https://github.com/egoist/mygo) 的原生 Go 应用，界面采用 [Lobe MyGo](https://github.com/lobehub/lobe-mygo) 组件（Lobe UI 设计语言的原生 Go 实现）：单个二进制，直接使用系统 webview，不内置浏览器。
 
@@ -126,7 +126,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-来源证明同样覆盖 `SHA256SUMS` 及其 cosign bundle。若要只接受某一个具体版本，把正则替换为 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.4'`。`--ignore-missing`（GNU coreutils）只校验已下载的文件；macOS 上的 `shasum` 不支持该参数，需要下载全部资产，或先把 `SHA256SUMS` 中自己文件的几行筛出来再运行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <文件> -Algorithm SHA256`（或 `certutil -hashfile <文件> SHA256`）核对单个文件的哈希。
+来源证明同样覆盖 `SHA256SUMS` 及其 cosign bundle。若要只接受某一个具体版本，把正则替换为 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.5'`。`--ignore-missing`（GNU coreutils）只校验已下载的文件；macOS 上的 `shasum` 不支持该参数，需要下载全部资产，或先把 `SHA256SUMS` 中自己文件的几行筛出来再运行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <文件> -Algorithm SHA256`（或 `certutil -hashfile <文件> SHA256`）核对单个文件的哈希。
 
 ## 让 AI agent 来操作（MCP）
 
@@ -160,6 +160,7 @@ MCP 导航到 localhost、回环、私网、链路本地或 mDNS 地址时，默
 - **验证层保持轻量**：断言只等待有界的页面条件并比较结果，不引入 Checkpoint Sync、通用测试 DSL 或完整的浏览器自动化运行器。
 - **截图要求窗口可见且不能最小化**：Peapod 窗口最小化时 webview 会停止渲染，截图会超时，直到窗口恢复。页面始终保持配置的原生分辨率，仅对预览做视觉缩放，因此录制不再切换舞台布局。
 - **导航跟随只在主页面所在主机内生效**：跟随页不会跟着跳到其他站点，这是有意的设计。
+- **跟随页的原生 `confirm`/`prompt`**：同步或回放时，跟随页会自动确认 `confirm` 并返回 `prompt` 的默认值（仍会记录原生弹窗文本，但不会阻塞流程）；你在主页面亲手点击时仍会看到真实弹窗。如果你在主页面取消了确认，之后请对跟随页使用「回到对应页」重新对齐。
 - **打开新窗口或新标签页的链接会被拦截**，因为弹窗已被禁用。
 - **Windows 运行测试最充分**：macOS 与 Linux 均可构建并通过 CI，macOS 还会在 macOS Runner 上构建并发布 Universal DMG；macOS 真机能力矩阵仍待补充。
 - **macOS 安装包使用 ad-hoc 签名且尚未公证**：在配置 Developer ID 签名与公证前，Gatekeeper 可能拦截安装，详见 [TODO](docs/TODO.md)。

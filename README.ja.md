@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.4 は、1つのウィンドウで1〜10個のページを開きます（単一ページの確認にも多ページの比較にも対応）。**メインページ**でクリック、入力、スクロール、送信を行うと、ほかのページが同じ操作を順番にリアルタイムで再生します。各ページを異なる言語、ドメイン、環境に向ければ、同じフローをすべてのバージョンで同時に進めながら、スクリーンショットと再生可能なスクリプトを残せます。Windows ではページごとにオフライン、遅延、帯域幅制限も個別にシミュレートできます。
+Peapod v0.19.5 は、1つのウィンドウで1〜10個のページを開きます（単一ページの確認にも多ページの比較にも対応）。**メインページ**でクリック、入力、スクロール、送信を行うと、ほかのページが同じ操作を順番にリアルタイムで再生します。各ページを異なる言語、ドメイン、環境に向ければ、同じフローをすべてのバージョンで同時に進めながら、スクリーンショットと再生可能なスクリプトを残せます。Windows ではページごとにオフライン、遅延、帯域幅制限も個別にシミュレートできます。
 
 [MyGo](https://github.com/egoist/mygo) を使ったネイティブの Go アプリで、UI には [Lobe MyGo](https://github.com/lobehub/lobe-mygo) のコンポーネントを採用しています（Lobe UI デザイン言語のネイティブ Go 実装）。単一の実行ファイルで配布され、ブラウザーを同梱せず、システムの WebView を直接利用します。
 
@@ -131,7 +131,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。特定のリリースだけを許可するには、正規表現を `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.4'` に置き換えます。`--ignore-missing`（GNU coreutils）はダウンロード済みのファイルだけを検証します。macOS の `shasum` はこのオプションに対応していないため、全アセットをダウンロードするか、`SHA256SUMS` から自分のファイルの行だけを抜き出してから `shasum -a 256 -c` を実行してください。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
+ビルド来歴は `SHA256SUMS` とその cosign bundle も対象に含みます。特定のリリースだけを許可するには、正規表現を `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.5'` に置き換えます。`--ignore-missing`（GNU coreutils）はダウンロード済みのファイルだけを検証します。macOS の `shasum` はこのオプションに対応していないため、全アセットをダウンロードするか、`SHA256SUMS` から自分のファイルの行だけを抜き出してから `shasum -a 256 -c` を実行してください。Windows では `Get-FileHash <file> -Algorithm SHA256`（または `certutil -hashfile <file> SHA256`）で個別ファイルのハッシュを確認できます。
 
 ## AI エージェントに操作を任せる（MCP）
 
@@ -165,6 +165,7 @@ MCP による localhost、ループバック、プライベート、リンクロ
 - **検証機能は意図的に軽量です。** アサーションは制限付きのページ条件を待ち、結果を比較します。Checkpoint Sync、汎用テスト DSL、本格的なブラウザー自動化ランナーは追加しません。
 - **撮影には表示中のウィンドウが必要です。** Peapod を最小化すると WebView の描画が停止し、ウィンドウを復元するまで撮影がタイムアウトします。ページは設定されたネイティブ解像度を維持し、プレビューだけを視覚的に縮小するため、録画中にステージのレイアウトを切り替えません。
 - **ナビゲーションの追従はメインページのホスト内に限定されます。** 追随ページが別サイトへ移動することはありません。
+- **追従ページのネイティブ `confirm`/`prompt`**：同期・再生中の追従ページは `confirm` を自動で OK し、`prompt` には既定値を返します（ネイティブポップアップのテキストは記録しますが、処理はブロックしません）。メインページを自分で操作したときは実際のダイアログが表示されます。メインページでキャンセルした場合は、後で追従ページを「元のページへ」で再同期してください。
 - **新しいウィンドウやタブを開くリンクはブロックされます。** ポップアップを無効化しているためです。
 - **Windows が実行時に最もテストされています。** macOS と Linux はビルドと CI を通過し、macOS は macOS Runner で Universal DMG をビルドして公開します。macOS の実機能力マトリクスは未整備です。
 - **macOS パッケージは ad-hoc 署名で、公証されていません。** Developer ID 署名と公証を設定するまで Gatekeeper にブロックされる可能性があります。詳細は [TODO](docs/TODO.md) を参照してください。

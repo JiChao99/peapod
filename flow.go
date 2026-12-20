@@ -147,7 +147,7 @@ func flowStepLabel(step flowStep, lang string) string {
 	return describeOp(step.Op, lang)
 }
 
-func (a *app) renderFlowOverlay(c *ui.Context, tk *theme.Tokens, barH float32) {
+func (a *app) renderFlowOverlay(c *ui.Context, tk *theme.Tokens, barH float32, recording bool) {
 	winW, winH := c.Size()
 	ui.Overlay(c, func() {
 		panel := ui.Column(c).Absolute().Left(panelWidth).Top(barH + toolbarHeight).
@@ -257,7 +257,9 @@ func (a *app) renderFlowOverlay(c *ui.Context, tk *theme.Tokens, barH float32) {
 							}
 							if selected.RecSeq > 0 && len(shots) == 0 {
 								ui.Text(c, a.tr("flow.shotsPending")).FontSize(11).TextColor(tk.TextTertiary)
-							} else if selected.RecSeq == 0 {
+							} else if selected.Op.Type == "navigate" {
+								ui.Text(c, a.tr("flow.navigateSnapshot")).FontSize(11).TextColor(tk.TextTertiary)
+							} else if selected.RecSeq == 0 && !recording {
 								ui.Text(c, a.tr("flow.noRecording")).FontSize(11).TextColor(tk.TextTertiary)
 							}
 						})
@@ -307,5 +309,9 @@ func flowStepShots(step flowStep) map[string]string {
 
 // renderFlowToggleButton is a compact toolbar entry shown while a task runs.
 func (a *app) renderFlowToggleButton(c *ui.Context, tk *theme.Tokens) {
-	a.iconButton(c, tk, lucide.ListTree(), a.tr("flow.toggle"), func() { a.toggleFlowTimeline() })
+	label := a.tr("flow.toggle")
+	if a.flowView.open {
+		label = a.tr("flow.close")
+	}
+	a.toggleIconButton(c, tk, lucide.ListTree(), label, a.flowView.open, func() { a.toggleFlowTimeline() })
 }

@@ -14,6 +14,46 @@ func capturePreload(pageID string) string {
   const MAX_SEL = 2048;
   const MAX_VAL = 10000;
 
+  // Native alert/confirm/prompt are reported as popup evidence on every page
+  // (Sync.Dialog ignores the report when no recording is attached). During a
+  // replayed operation — on a follower or during peapod_replay — never show the
+  // blocking native dialog: it freezes the page and turns the replay into a
+  // timeout. Return the common-case answer instead so the run keeps moving;
+  // a user's own click on the primary still sees the real dialog.
+  const clipDialog = (value, limit) => {
+    const text = String(value == null ? '' : value);
+    return text.length > limit ? text.slice(0, limit) : text;
+  };
+  const reportDialog = (kind, message, value) => {
+    try {
+      if (window.mygo && typeof window.mygo.call === 'function') {
+        window.mygo.call('Sync.Dialog', {
+          pageId: PAGE_ID, kind, text: clipDialog(message, 4000),
+          value: kind === 'prompt' ? clipDialog(value, 200) : '',
+        }).catch(() => {});
+      }
+    } catch {}
+  };
+  const wrapNativeDialog = (name, kind) => {
+    const orig = window[name];
+    if (typeof orig !== 'function') return;
+    try {
+      window[name] = function (message) {
+        const fallback = arguments.length > 1 ? arguments[1] : '';
+        reportDialog(kind, message, fallback);
+        if (window.__syncReplaying) {
+          if (kind === 'confirm') return true;
+          if (kind === 'prompt') return arguments.length > 1 && fallback != null ? String(fallback) : null;
+          return undefined;
+        }
+        return orig.apply(window, arguments);
+      };
+    } catch {}
+  };
+  wrapNativeDialog('alert', 'alert');
+  wrapNativeDialog('confirm', 'confirm');
+  wrapNativeDialog('prompt', 'prompt');
+
   function escapeIdentifier(value) {
     if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
     let escaped = '';
@@ -184,15 +224,12 @@ func capturePreload(pageID string) string {
 // dialogPreload reports popups that appear while a task is recording. It is
 // injected only for recording tasks, so ordinary mirroring pays nothing.
 //
-// Two kinds of popups are reported through Sync.Dialog:
-//   - DOM popups: <dialog open>, [role=dialog], [role=alertdialog] and
-//     [aria-modal=true]; floating live regions ([role=alert]/[role=status]
-//     inside a fixed/sticky container) are reported as toasts. The observer
-//     waits for a short quiet window so async content can render, and reports
-//     an element again only when its text changes or it reopens.
-//   - native alert/confirm/prompt: the message is reported before the native
-//     dialog blocks the page. The dialog itself is not page pixels, so Go
-//     records the text without a screenshot.
+// DOM popups are reported through Sync.Dialog: <dialog open>, [role=dialog],
+// [role=alertdialog] and [aria-modal=true]; floating live regions
+// ([role=alert]/[role=status] inside a fixed/sticky container) are reported as
+// toasts. The observer waits for a short quiet window so async content can
+// render, and reports an element again only when its text changes or it reopens.
+// Native alert/confirm/prompt are wrapped by capturePreload on every page.
 //
 // Shadow roots and iframes are not observed: Peapod's preload runs in the main
 // frame only, and a closed shadow root is not reachable.
@@ -357,19 +394,6 @@ func dialogPreload(pageID string) string {
       schedule();
     }
 
-    const wrapNative = (name, kind) => {
-      const orig = window[name];
-      if (typeof orig !== 'function') return;
-      try {
-        window[name] = function (message) {
-          send(kind, '', clip(message, MAX_TEXT), '', arguments.length > 1 ? clip(arguments[1], 200) : '');
-          return orig.apply(window, arguments);
-        };
-      } catch {}
-    };
-    wrapNative('alert', 'alert');
-    wrapNative('confirm', 'confirm');
-    wrapNative('prompt', 'prompt');
   } catch {}
 })();`, pageID)
 }

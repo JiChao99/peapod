@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.4 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
+Peapod v0.19.5 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
 
 It is a native Go app built with [MyGo](https://github.com/egoist/mygo), with its interface made from [Lobe MyGo](https://github.com/lobehub/lobe-mygo) components (the Lobe UI design language for native Go). It ships as a single binary that uses the system webview, with no bundled browser.
 
@@ -126,7 +126,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.4'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
+The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.5'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
 
 ## Let an AI agent drive it (MCP)
 
@@ -160,6 +160,7 @@ MCP navigation to localhost, loopback, private, link-local or mDNS addresses is 
 - **Verification is intentionally lightweight.** Checks wait for bounded page conditions and compare results; they do not add checkpoint sync, a general test DSL or a full browser automation runner.
 - **Screenshots need a visible, unminimized window.** The webview stops rendering while Peapod is minimized, so captures time out until the window is restored. Pages keep their configured native resolution while the preview is visually scaled, so recording no longer switches the stage layout.
 - **Navigation follow stays on the primary's host.** Followers don't follow links to other sites, by design.
+- **Native `confirm`/`prompt` on followers.** Synchronized and replayed followers auto-accept `confirm` and return the default for `prompt` (recording the native popup text without blocking); the primary page still shows the real dialog for your own clicks. If you cancel a confirm on the primary, use **Realign** on the follower afterwards.
 - **Links that open a new window or tab are blocked**, since popups are disabled.
 - **Windows gets the most runtime testing.** macOS and Linux build and pass CI, and macOS publishes a Universal DMG built on a macOS runner. The macOS real-device capability matrix is still pending.
 - **macOS packages are ad-hoc signed and not notarized.** Gatekeeper may block them until Developer ID signing and notarization are configured; see [TODO](docs/TODO.md).

@@ -208,6 +208,7 @@ func TestMCPReplayBadInput(t *testing.T) {
 
 func TestMCPReplayFlow(t *testing.T) {
 	a := runningFixture(t)
+	startFakeWorkers(t, a)
 	cs := connectMCP(t, a)
 	path := writeScript(t, 2)
 	res, err := cs.CallTool(context.Background(), &sdk.CallToolParams{

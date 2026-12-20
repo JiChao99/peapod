@@ -454,3 +454,25 @@ func TestStartRecordingAttachesWhileStarting(t *testing.T) {
 	a.mu.Unlock()
 	<-r.done
 }
+
+// TestRecordSavedNoticeRequestsBrowserRefresh: when the recorder finishes and
+// publishes the saved notice, an already-open recordings browser must rescan
+// so the session stops showing its live "recording" badge and gets final counts.
+func TestRecordSavedNoticeRequestsBrowserRefresh(t *testing.T) {
+	a := newApp()
+	a.setNoticeOpenKey("success", "notice.recordSaved", "C:/tmp/recording_x", true, 3)
+	a.mu.Lock()
+	pending := a.recRefreshPending
+	a.mu.Unlock()
+	if !pending {
+		t.Fatal("recordSaved notice did not request a recordings browser refresh")
+	}
+	a.recRefreshPending = false
+	a.setNoticeOKKey("notice.bulkDone", 1)
+	a.mu.Lock()
+	pending = a.recRefreshPending
+	a.mu.Unlock()
+	if pending {
+		t.Fatal("unrelated notice requested a recordings browser refresh")
+	}
+}

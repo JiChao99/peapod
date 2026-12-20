@@ -229,3 +229,95 @@ func TestAppendTemplatePath(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateURLIntoTemplate(t *testing.T) {
+	cases := []struct {
+		tmpl, raw    string
+		wantVars     string
+		wantPath     string
+		wantOK       bool
+		wantFinalURL string
+	}{
+		{"http://127.0.0.1:18088/{lang}/", "http://127.0.0.1:18088/en-us/", "lang=en-us", "/", true, "http://127.0.0.1:18088/en-us/"},
+		{"https://{host}/{lang}", "https://a.com/en/shop?x=1", "host=a.com, lang=en", "/shop?x=1", true, "https://a.com/en/shop?x=1"},
+		{"https://{host}/?lang={lang}", "https://a.com/?lang=en&x=1", "host=a.com, lang=en", "/?x=1", true, "https://a.com/?lang=en&x=1"},
+		{"https://{host}/{lang}", "https://other.com/en", "host=other.com, lang=en", "", true, "https://other.com/en/"},
+		{"https://{host}/{lang}", "https://a.com/en/extra", "host=a.com, lang=en", "/extra", true, "https://a.com/en/extra"},
+	}
+	for _, c := range cases {
+		vars, path, ok := migrateURLIntoTemplate(c.tmpl, c.raw)
+		if ok != c.wantOK || vars != c.wantVars || path != c.wantPath {
+			t.Errorf("migrate(%q, %q) = %q, %q, %v; want %q, %q, %v", c.tmpl, c.raw, vars, path, ok, c.wantVars, c.wantPath, c.wantOK)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		parsed, bad := parseVars(vars)
+		if bad != "" {
+			t.Fatalf("parseVars(%q) bad=%q", vars, bad)
+		}
+		rendered, missing := renderTemplate(c.tmpl, parsed)
+		if len(missing) > 0 {
+			t.Fatalf("renderTemplate missing %v", missing)
+		}
+		base, valid := cleanTemplateBase(rendered)
+		if !valid {
+			t.Fatalf("cleanTemplateBase(%q) invalid", rendered)
+		}
+		final, err := appendTemplatePath(base, path)
+		if err != nil || final != c.wantFinalURL {
+			t.Errorf("appendTemplatePath(%q, %q) = %q, %v; want %q", base, path, final, err, c.wantFinalURL)
+		}
+	}
+}
+
+func TestMigrateConfigsIntoTemplate(t *testing.T) {
+	a := newApp()
+	a.template = "http://127.0.0.1:18088/{lang}/"
+	a.configs = []*pageConfig{
+		{id: "c1", url: "http://127.0.0.1:18088/en-us/"},
+		{id: "c2", url: "http://127.0.0.1:18088/zh-cn/"},
+		{id: "c3", url: "/already/a/path"},
+	}
+	if !a.migrateConfigsIntoTemplate() {
+		t.Fatal("expected migration to change matching absolute URLs")
+	}
+	if a.configs[0].vars != "lang=en-us" || a.configs[0].url != "/" {
+		t.Fatalf("config 0 = %q / %q", a.configs[0].vars, a.configs[0].url)
+	}
+	if a.configs[1].vars != "lang=zh-cn" || a.configs[1].url != "/" {
+		t.Fatalf("config 1 = %q / %q", a.configs[1].vars, a.configs[1].url)
+	}
+	if a.configs[2].url != "/already/a/path" {
+		t.Fatalf("already-path row changed: %q", a.configs[2].url)
+	}
+	if a.migrateConfigsIntoTemplate() {
+		t.Fatal("second migration should be a no-op")
+	}
+	a.configs = a.configs[:2]
+	req, err := a.buildRequest()
+	if err != nil {
+		t.Fatalf("buildRequest after migration: %v", err)
+	}
+	if req.pages[0].url != "http://127.0.0.1:18088/en-us/" || req.pages[1].url != "http://127.0.0.1:18088/zh-cn/" {
+		t.Fatalf("resolved URLs = %q / %q", req.pages[0].url, req.pages[1].url)
+	}
+}
+
+func TestBuildRequestTemplateRejectsFullURLInPath(t *testing.T) {
+	a := newApp()
+	a.template = "http://127.0.0.1:18088/{lang}/"
+	a.configs[0].vars = "lang=en-us"
+	a.configs[0].url = "http://127.0.0.1:18088/en-us/"
+	if _, err := a.buildRequest(); err == nil || !strings.Contains(err.Error(), "路径") {
+		t.Fatalf("buildRequest error = %v, want template path error", err)
+	}
+}
+
+func TestMigrateURLTemplateSchemeCaseInsensitive(t *testing.T) {
+	vars, path, ok := migrateURLIntoTemplate("https://{host}/{lang}", "HTTPS://Example.COM/en/")
+	if !ok || vars != "host=Example.COM, lang=en" || path != "/" {
+		t.Fatalf("migrate uppercase scheme = %q, %q, %v", vars, path, ok)
+	}
+}

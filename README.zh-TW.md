@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.4 可於單一視窗開啟 1–10 個頁面（既支援單頁快速檢查，也支援多頁變體對照）。你在**主頁**上點擊、輸入、捲動及送出，其餘頁面會依序即時重播相同操作。把各頁面指向不同語言、網域或環境，就能讓同一條流程在所有版本上同步走一遍，並留下截圖與可回放的腳本。Windows 也支援為每個頁面獨立模擬離線、延遲與頻寬限制。
+Peapod v0.19.5 可於單一視窗開啟 1–10 個頁面（既支援單頁快速檢查，也支援多頁變體對照）。你在**主頁**上點擊、輸入、捲動及送出，其餘頁面會依序即時重播相同操作。把各頁面指向不同語言、網域或環境，就能讓同一條流程在所有版本上同步走一遍，並留下截圖與可回放的腳本。Windows 也支援為每個頁面獨立模擬離線、延遲與頻寬限制。
 
 這是一款以 [MyGo](https://github.com/egoist/mygo) 打造的原生 Go 應用程式，介面採用 [Lobe MyGo](https://github.com/lobehub/lobe-mygo) 元件（Lobe UI 設計語言的原生 Go 實作）。它以單一執行檔提供，直接使用系統 WebView，不內建瀏覽器。
 
@@ -131,7 +131,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-來源證明同時涵蓋 `SHA256SUMS` 及其 cosign bundle。若只接受某個特定版本，將正規表示式換成 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.4'`。`--ignore-missing`（GNU coreutils）只核對已下載的檔案；macOS 的 `shasum` 不支援此參數，需下載全部資產，或先將 `SHA256SUMS` 中自己檔案的幾行篩出再執行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <檔案> -Algorithm SHA256`（或 `certutil -hashfile <檔案> SHA256`）核對單一檔案的雜湊。
+來源證明同時涵蓋 `SHA256SUMS` 及其 cosign bundle。若只接受某個特定版本，將正規表示式換成 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.5'`。`--ignore-missing`（GNU coreutils）只核對已下載的檔案；macOS 的 `shasum` 不支援此參數，需下載全部資產，或先將 `SHA256SUMS` 中自己檔案的幾行篩出再執行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <檔案> -Algorithm SHA256`（或 `certutil -hashfile <檔案> SHA256`）核對單一檔案的雜湊。
 
 ## 讓 AI agent 接手操作（MCP）
 
@@ -165,6 +165,7 @@ MCP 導覽到 localhost、回環、私網、鏈路本機或 mDNS 位址時，預
 - **驗證層保持輕量**：斷言只等待有界的頁面條件並比較結果，不引入 Checkpoint Sync、通用測試 DSL 或完整的瀏覽器自動化執行器。
 - **截圖需要視窗可見且不可最小化**：Peapod 最小化時 WebView 會停止渲染，截圖會逾時，直到視窗恢復。頁面始終保持設定的原生解析度，僅對預覽做視覺縮放，因此錄製不再切換舞台配置。
 - **導覽跟隨只在主頁所在主機內生效**：跟隨頁不會跟著跳到其他網站，這是刻意設計。
+- **跟隨頁的原生 `confirm`/`prompt`**：同步或回放時，跟隨頁會自動確認 `confirm` 並回傳 `prompt` 的預設值（仍會記錄原生彈出視窗文字，但不會阻塞流程）；你在主頁面親自點擊時仍會看到真實彈出視窗。如果你在主頁面取消了確認，之後請對跟隨頁使用「回到對應頁」重新對齊。
 - **開啟新視窗或新分頁的連結會被封鎖**，因為彈出視窗已停用。
 - **Windows 執行期測試最充分**：macOS 與 Linux 均可建置並通過 CI，macOS 還會在 macOS Runner 上建置並發布 Universal DMG；macOS 真機能力矩陣仍待補充。
 - **macOS 套件使用 ad-hoc 簽署且尚未公證**：在設定 Developer ID 簽署與公證前，Gatekeeper 可能攔截安裝，詳見 [TODO](docs/TODO.md)。
