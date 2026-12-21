@@ -3,7 +3,7 @@
   "slug": "peapod",
   "identifier": "io.github.jichao99.peapod",
   "icon": "assets/icon.png",
-  "version": "0.19.5",
+  "version": "0.19.6",
   "out": "build",
   "copyright": "© 2026 Alec.Ji",
   "publisher": "Alec.Ji",

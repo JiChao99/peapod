@@ -203,6 +203,9 @@ func (a *app) applyProfile(p profileData) error {
 		pendingCanvas = append(pendingCanvas, cl)
 	}
 	a.configs = configs
+	// Fresh row ids open expanded; drop fold state from the previous rows so a
+	// long session switching profiles does not accumulate stale entries.
+	a.setupCollapsed = map[string]bool{}
 	a.template = p.Template
 	a.professionalMode = p.Template != "" || viewMode != "desktop" || p.UAPreset != "" && p.UAPreset != uaDefault || p.UACustom != "" || p.ShareStorage || p.PrimaryOnly || p.Record || p.Diagnostics || p.SyncDelay != "" && p.SyncDelay != "100"
 	// Per-page resolutions only exist in professional mode; a profile whose pages

@@ -40,31 +40,35 @@ type pageConfig struct {
 // pageRecord is one guest page: its web view, ephemeral session, sync status
 // and the ordered queue of operations replayed onto it.
 type pageRecord struct {
-	id            string
-	name          string
-	url           string
-	base          string // variant prefix swapped when following navigations
-	resW, resH    float64
-	view          *mygo.WebView
-	session       *mygo.Session
-	status        string // loading, ready, error, closed, paused
-	networkError  string
-	syncOn        bool // guarded by mu; read by the replay path
-	isPrimary     bool
-	closed        bool
-	manualNav     bool // suppress follower reconciliation until this explicit load finishes
-	manualNavFrom string
-	lastError     *syncError
-	navError      *navFailure         // failed navigation (DNS/TLS/timeout…); guarded by mu
-	navWarnURL    string              // requested/current destination for warning policy refresh; guarded by mu
-	navWarnings   []navigationWarning // current URL's MCP local/private warnings; guarded by mu
-	navFailed     bool                // current load attempt failed; gates Linux finish-after-fail; guarded by mu
-	capture       *captureFlight      // outstanding CapturePage coalescing concurrent shots; guarded by mu
-	diagnostics   bool                // collect console/network/error evidence from document start
-	queue         *opQueue
-	injectEvents  []injectedEvent // bounded host events from injected JS; guarded by mu
-	injectTokens  float64
-	injectTokenAt time.Time
+	id           string
+	name         string
+	url          string
+	base         string // variant prefix swapped when following navigations
+	resW, resH   float64
+	view         *mygo.WebView
+	session      *mygo.Session
+	status       string // loading, ready, error, closed, paused
+	networkError string
+	// simulatedOffline records that this page's offline network simulation was
+	// applied, so a resulting load failure is explained as intentional instead
+	// of as a broken real connection.
+	simulatedOffline bool
+	syncOn           bool // guarded by mu; read by the replay path
+	isPrimary        bool
+	closed           bool
+	manualNav        bool // suppress follower reconciliation until this explicit load finishes
+	manualNavFrom    string
+	lastError        *syncError
+	navError         *navFailure         // failed navigation (DNS/TLS/timeout…); guarded by mu
+	navWarnURL       string              // requested/current destination for warning policy refresh; guarded by mu
+	navWarnings      []navigationWarning // current URL's MCP local/private warnings; guarded by mu
+	navFailed        bool                // current load attempt failed; gates Linux finish-after-fail; guarded by mu
+	capture          *captureFlight      // outstanding CapturePage coalescing concurrent shots; guarded by mu
+	diagnostics      bool                // collect console/network/error evidence from document start
+	queue            *opQueue
+	injectEvents     []injectedEvent // bounded host events from injected JS; guarded by mu
+	injectTokens     float64
+	injectTokenAt    time.Time
 
 	// navPendingAt is guarded by mu: when an operation that may navigate was
 	// enqueued, so navigation follow lets the replay navigate this page itself.
@@ -114,6 +118,9 @@ type pageState struct {
 	// URL it should be on, so the panel can offer a one-click realign.
 	Diverged bool   `json:"diverged,omitempty"`
 	Expected string `json:"expected,omitempty"`
+	// simulatedOffline is panel-only (not part of the MCP contract): it lets
+	// the load-failure copy name the offline simulation instead of the network.
+	simulatedOffline bool
 }
 
 // urlDraft keeps runtime URL edits stable while navigation updates the card.
@@ -236,10 +243,14 @@ type app struct {
 	// fires once per error rather than every frame (which would pin the scroll
 	// and block the user from scrolling away). Main-thread only.
 	lastScrolledErr string
-	template        string // optional URL template with {placeholders}; empty = plain URLs
-	viewMode        string // desktop | mobile | free
-	lastViewMode    string
-	resW, resH      float64 // preset seeded by viewMode; each page copies it
+	// revealedFieldErr is the validation field whose collapsed row was last
+	// auto-opened. Revalidation only opens a row when the failing field changes,
+	// so a manual collapse while an error is still shown is not undone.
+	revealedFieldErr string
+	template         string // optional URL template with {placeholders}; empty = plain URLs
+	viewMode         string // desktop | mobile | free
+	lastViewMode     string
+	resW, resH       float64 // preset seeded by viewMode; each page copies it
 	// resByMode remembers each view mode's last-used preset resolution so
 	// switching back restores it instead of the factory preset. resByPage
 	// additionally remembers each page's own resolution per mode, so a mode
@@ -304,6 +315,10 @@ type app struct {
 	// sync controls. Cards default to one summary line so ten pages stay
 	// scannable; UI-owned and reset with each new task.
 	pageDetails map[string]bool
+	// setupCollapsed remembers which professional-mode setup rows are folded
+	// into a one-line summary. Rows default expanded (like the earlier form),
+	// and each row can be toggled alone or all at once. UI-owned like configs.
+	setupCollapsed map[string]bool
 
 	// Setup profiles (profiles.go): profileName is the save-as input, profileSel
 	// the picked existing profile, profiles the cached list refreshed on
@@ -384,20 +399,21 @@ func newApp() *app {
 			"mobile":  {390, 844},
 			"free":    {1280, 800},
 		},
-		resByPage:    map[string]map[string][2]float64{},
-		lastStatus:   "idle",
-		uaPreset:     uaDefault,
-		themeMode:    "system",
-		scalePct:     "100",
-		defaults:     defaultUserSettings(),
-		mcpNavPolicy: mcpNavigationPolicy{WarnPrivate: true, Allowlist: map[string]bool{}},
-		syncDelay:    "100",
-		lang:         "zh",
-		syncUI:       map[string]*bool{},
-		urlDrafts:    map[string]*urlDraft{},
-		pageDetails:  map[string]bool{},
-		canvasWidths: map[string]float64{},
-		canvasPos:    map[string][2]float64{},
+		resByPage:      map[string]map[string][2]float64{},
+		lastStatus:     "idle",
+		uaPreset:       uaDefault,
+		themeMode:      "system",
+		scalePct:       "100",
+		defaults:       defaultUserSettings(),
+		mcpNavPolicy:   mcpNavigationPolicy{WarnPrivate: true, Allowlist: map[string]bool{}},
+		syncDelay:      "100",
+		lang:           "zh",
+		syncUI:         map[string]*bool{},
+		urlDrafts:      map[string]*urlDraft{},
+		pageDetails:    map[string]bool{},
+		setupCollapsed: map[string]bool{},
+		canvasWidths:   map[string]float64{},
+		canvasPos:      map[string][2]float64{},
 		verifyView: verificationView{
 			checks:    []verificationCheck{{Kind: "http", Operator: "success"}},
 			timeoutMs: "5000",
@@ -666,6 +682,7 @@ func (a *app) removePage(id string) {
 	for i, cfg := range a.configs {
 		if cfg.id == id && i > 0 {
 			a.configs = append(a.configs[:i], a.configs[i+1:]...)
+			delete(a.setupCollapsed, id)
 			return
 		}
 	}
@@ -861,6 +878,7 @@ func (a *app) bulkAddURLs(raw string) (int, error) {
 	names := a.bulkPageNames(lines, replace)
 	if replace {
 		a.configs = nil
+		a.setupCollapsed = map[string]bool{}
 	}
 	for i, line := range lines {
 		a.configSeq++
@@ -977,6 +995,22 @@ func (a *app) fieldError(id, msg string) error {
 	return fmt.Errorf("%s", msg)
 }
 
+// revealSetupErrorFields clears the fold preference of the row holding the
+// current validation error, once per failing field: the first failure opens
+// its collapsed row and it stays open while the user edits, while a later
+// failure in another collapsed row opens that row too. The caller must have
+// run buildRequest/fieldError so scrollErrField names the failing field.
+func (a *app) revealSetupErrorFields() {
+	key := a.scrollErrField
+	if key == "" || key == a.revealedFieldErr {
+		return
+	}
+	a.revealedFieldErr = key
+	if _, rowID, ok := strings.Cut(key, ":"); ok {
+		delete(a.setupCollapsed, rowID)
+	}
+}
+
 func (a *app) cfgName(cfg *pageConfig, i int) string {
 	if n := strings.TrimSpace(cfg.name); n != "" {
 		return n
@@ -1001,8 +1035,11 @@ func (a *app) startTask() {
 	req, err := a.buildRequest()
 	if err != nil {
 		// Only a field failure is cleared by fixing the form; anything else
-		// (page count) has no field to correct and must stay visible.
+		// (page count) has no field to correct and must stay visible. A failing
+		// row is unfolded once here so the user can fix it in place and it does
+		// not fold back under the cursor as soon as the error clears mid-edit.
 		if len(a.fieldErr) > 0 {
+			a.revealSetupErrorFields()
 			a.setNoticeErrTag("form", err.Error())
 		} else {
 			a.setNoticeErr(err.Error())
@@ -1663,30 +1700,34 @@ func (a *app) createPages(taskID string, req startRequest, lang string) {
 			continue
 		}
 		networkError := ""
+		simulatedOffline := false
 		if hasNetworkConditions(rp.network) {
 			if err := view.Page().SetNetworkConditions(rp.network); err != nil {
 				networkError = err.Error()
 				if resetErr := view.Page().SetNetworkConditions(mygo.NetworkConditions{}); resetErr != nil {
 					networkError += fmt.Sprintf("; resetting network conditions failed: %v", resetErr)
 				}
+			} else {
+				simulatedOffline = rp.network.Offline
 			}
 		}
 		p := &pageRecord{
-			id:           id,
-			name:         rp.name,
-			url:          rp.url,
-			base:         rp.base,
-			resW:         rp.resW,
-			resH:         rp.resH,
-			view:         view,
-			session:      session,
-			status:       "loading",
-			networkError: networkError,
-			syncOn:       true,
-			isPrimary:    i == 0,
-			diagnostics:  req.diagnostics,
-			queue:        newOpQueue(req.syncDelay),
-			navSignal:    make(chan struct{}, 1),
+			id:               id,
+			name:             rp.name,
+			url:              rp.url,
+			base:             rp.base,
+			resW:             rp.resW,
+			resH:             rp.resH,
+			view:             view,
+			session:          session,
+			status:           "loading",
+			networkError:     networkError,
+			simulatedOffline: simulatedOffline,
+			syncOn:           true,
+			isPrimary:        i == 0,
+			diagnostics:      req.diagnostics,
+			queue:            newOpQueue(req.syncDelay),
+			navSignal:        make(chan struct{}, 1),
 		}
 		a.attachHandlers(p)
 
@@ -1933,7 +1974,8 @@ func (a *app) snapshot() appState {
 			ID: p.id, Name: p.name, URL: p.url, Status: p.status,
 			SyncOn: p.syncOn, IsPrimary: p.isPrimary, Error: p.lastError, NavError: p.navError, NetworkError: p.networkError,
 			ResW: p.resW, ResH: p.resH, Syncing: syncing, Pending: pending,
-			Warnings: cloneNavigationWarnings(p.navWarnings),
+			Warnings:         cloneNavigationWarnings(p.navWarnings),
+			simulatedOffline: p.simulatedOffline,
 		}
 		// A follower is diverged when the primary's current page maps onto it as
 		// a URL it is not on. Pages that are mid-navigation, queued, paused or
