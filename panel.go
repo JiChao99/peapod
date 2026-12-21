@@ -31,6 +31,8 @@ const (
 	canvasStep     = 40
 	canvasLabelH   = 28
 	canvasGap      = 24
+	mobileLabelH   = 24
+	mobileSlotGap  = 4
 )
 
 // logoSrc decodes the embedded app icon once, for the panel header mark.
@@ -82,6 +84,7 @@ func (a *app) view(c *ui.Context) {
 		a.fieldErr = nil
 		a.scrollErrField = ""
 		a.lastScrolledErr = ""
+		a.revealedFieldErr = ""
 		a.profileOverwriteOpen = false
 		a.profileDeleteOpen = false
 		a.confirmStop = false
@@ -812,6 +815,16 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 			a.fieldLabel(c, tk, a.tr("ui.pages", len(a.configs)))
 			pagesHelp = a.helpButton(c, tk, "pages", "ui.pages.help")
 			ui.Row(c).Grow(1)
+			if a.professionalMode && len(a.configs) > 1 {
+				anyExpanded := a.anySetupExpanded()
+				label := a.tr("ui.page.collapseAll")
+				if !anyExpanded {
+					label = a.tr("ui.page.expandAll")
+				}
+				if action.Button(c, label, action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
+					a.setAllSetupCollapsed(anyExpanded)
+				}
+			}
 			if len(a.configs) < 10 {
 				a.iconButton(c, tk, lucide.Plus(), a.tr("ui.addPage"), func() { a.pendingAdd = true })
 			}
@@ -850,14 +863,24 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		a.setNoticeOKKey("notice.templateMigrated")
 	}
 	// Re-validate while any field is flagged so a corrected value clears its own
-	// outline (and the scroll target advances to the next failing field).
+	// outline and the scroll target advances to the next failing field. If the
+	// next failure sits in a collapsed row, open it (and refresh the notice)
+	// just as Start would; the once-per-field guard leaves a manual collapse
+	// alone while the same error remains.
 	if len(a.fieldErr) > 0 {
-		a.buildRequest()
+		_, revalErr := a.buildRequest()
+		if len(a.fieldErr) > 0 && a.scrollErrField != a.revealedFieldErr {
+			a.revealSetupErrorFields()
+			if revalErr != nil {
+				a.setNoticeErrTag("form", revalErr.Error())
+			}
+		}
 		if len(a.fieldErr) == 0 {
 			a.lastScrolledErr = ""
 		}
 	}
 	if len(a.fieldErr) == 0 {
+		a.revealedFieldErr = ""
 		// The submit-time validation notice goes stale once every field is
 		// corrected; waiting for the next submit would keep the red banner up.
 		a.clearNoticeTag("form")
@@ -1155,16 +1178,29 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 	if a.fieldErr["network:"+cfg.id] != "" || a.fieldErr["inject:"+cfg.id] != "" {
 		a.professionalMode = true
 	}
+	expanded := a.setupRowExpanded(cfg)
 	c = c.Key(cfg.id)
 	row := ui.Column(c).Gap(8).Padding(12).Radius(tk.BorderRadiusLG).AlignItems(ui.Stretch).
-		Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+		Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary)
+	if !expanded {
+		row.Gap(4).Padding(9, 12)
+	}
+	row.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if i == 0 {
 				display.Tag(c, a.tr("ui.page.primary"), display.TagProps{Color: display.TagProcessing, Size: theme.Small, Round: true})
 			} else {
 				display.Tag(c, a.tr("ui.page.n", i+1), display.TagProps{Size: theme.Small, Round: true})
 			}
-			ui.Row(c).Grow(1)
+			if !expanded {
+				if name := strings.TrimSpace(cfg.name); name != "" {
+					ui.Text(c, name).FontSize(14).Bold().TextColor(tk.TextHeading).Grow(1).MinWidth(0).SingleLine().Tooltip(name)
+				} else {
+					ui.Row(c).Grow(1)
+				}
+			} else {
+				ui.Row(c).Grow(1)
+			}
 			if len(a.configs) < 10 {
 				cp := ui.ButtonBase(c).Label(a.tr("ui.page.copy")).Tooltip(a.tr("ui.page.copy")).Size(32, 32).Center().
 					Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
@@ -1187,7 +1223,32 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 					a.pendingRemove = cfg.id
 				}
 			}
+			if a.professionalMode {
+				a.detailsToggleButton(c, tk, expanded, func() { a.toggleSetupDetails(cfg.id) })
+			}
 		})
+		if !expanded {
+			summary := strings.TrimSpace(cfg.url)
+			muted := false
+			if a.templateMode() {
+				if preview := a.templatePreview(cfg); preview != "" {
+					summary = preview
+				}
+			} else if summary == "" {
+				summary = a.urlPlaceholder(i)
+				muted = true
+			}
+			color := tk.TextSecondary
+			if muted {
+				color = tk.TextTertiary
+			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, summary).FontSize(12).TextColor(color).Grow(1).MinWidth(0).SingleLine().Tooltip(summary)
+				w, h := clampRes(cfg.resW, a.resW), clampRes(cfg.resH, a.resH)
+				ui.Text(c, fmt.Sprintf("%.0f×%.0f", w, h)).FontSize(11).TextColor(tk.TextTertiary).Shrink(0)
+			})
+			return
+		}
 		field.Input(c, &cfg.name, field.InputProps{Placeholder: a.tr("ui.page.name"), Variant: field.InputFilled}).
 			Label(a.tr("ui.page.name"))
 		if a.templateMode() {
@@ -1205,9 +1266,6 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 		field.Input(c, &cfg.url, field.InputProps{Placeholder: a.urlPlaceholder(i), Variant: field.InputFilled,
 			Invalid: a.fieldErr["page:"+cfg.id] != ""}).Label(urlLabel)
 		a.fieldErrorText(c, tk, "page:"+cfg.id)
-		if !a.professionalMode && !a.templateMode() {
-			return
-		}
 		if a.templateMode() {
 			a.fieldLabel(c, tk, a.tr("ui.template.preview"))
 			ui.Text(c, a.templatePreview(cfg)).FontSize(12).TextColor(tk.Text).Wrap().
@@ -1269,6 +1327,51 @@ func (a *app) setupRow(c *ui.Context, tk *theme.Tokens, cfg *pageConfig, i int) 
 		row.ScrollIntoView()
 		a.lastScrolledErr = a.scrollErrField
 	}
+}
+
+// setupRowCollapsed reports whether a professional setup row is folded.
+// Simple mode has no foldable fields, so rows always stay full.
+func (a *app) setupRowCollapsed(cfg *pageConfig) bool {
+	return a.professionalMode && a.setupCollapsed[cfg.id]
+}
+
+// setupRowExpanded reports whether a setup row renders its full fields.
+func (a *app) setupRowExpanded(cfg *pageConfig) bool {
+	return !a.setupRowCollapsed(cfg)
+}
+
+// anySetupExpanded reports whether any setup row is currently unfolded; the
+// all-pages toggle collapses when true and expands otherwise.
+func (a *app) anySetupExpanded() bool {
+	for _, cfg := range a.configs {
+		if !a.setupRowCollapsed(cfg) {
+			return true
+		}
+	}
+	return false
+}
+
+// setAllSetupCollapsed folds or unfolds every setup row at once.
+func (a *app) setAllSetupCollapsed(collapsed bool) {
+	if a.setupCollapsed == nil {
+		a.setupCollapsed = map[string]bool{}
+	}
+	for _, cfg := range a.configs {
+		if collapsed {
+			a.setupCollapsed[cfg.id] = true
+		} else {
+			delete(a.setupCollapsed, cfg.id)
+		}
+	}
+	a.invalidate()
+}
+
+func (a *app) toggleSetupDetails(id string) {
+	if a.setupCollapsed == nil {
+		a.setupCollapsed = map[string]bool{}
+	}
+	a.setupCollapsed[id] = !a.setupCollapsed[id]
+	a.invalidate()
 }
 
 // fieldErrorText renders a field's validation error inline under the input.
@@ -1468,7 +1571,7 @@ func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, 
 			ui.Text(c, syncErrorReason(ps.Error.Code, a.currentLang())).FontSize(12).TextColor(tk.Error).Wrap()
 		}
 		if ps.NavError != nil {
-			ui.Text(c, navErrorReason(ps.NavError.Name, a.currentLang())).FontSize(12).TextColor(tk.Error).Wrap()
+			ui.Text(c, navErrorReason(ps.NavError.Name, a.currentLang(), ps.simulatedOffline)).FontSize(12).TextColor(tk.Error).Wrap()
 		}
 		if ps.NetworkError != "" {
 			ui.Text(c, a.tr("ui.network.error", ps.NetworkError)).FontSize(12).TextColor(tk.Warning).Wrap()
@@ -1476,9 +1579,16 @@ func (a *app) pageCard(c *ui.Context, tk *theme.Tokens, ps pageState, activeID, 
 	})
 }
 
-// pageDetailsToggle renders the chevron that opens a page card's URL and sync
-// controls; the summary line stays the default so long page lists scan fast.
+// pageDetailsToggle renders the chevron that opens a runtime page card's URL
+// and sync controls; the summary line stays the default so long page lists
+// scan fast.
 func (a *app) pageDetailsToggle(c *ui.Context, tk *theme.Tokens, id string, expanded bool) {
+	a.detailsToggleButton(c, tk, expanded, func() { a.togglePageDetails(id) })
+}
+
+// detailsToggleButton is the shared chevron button used by runtime page cards
+// and professional setup rows to fold their detail block.
+func (a *app) detailsToggleButton(c *ui.Context, tk *theme.Tokens, expanded bool, onClick func()) {
 	label := a.tr("ui.page.expand")
 	icon := lucide.ChevronDown()
 	if expanded {
@@ -1486,13 +1596,13 @@ func (a *app) pageDetailsToggle(c *ui.Context, tk *theme.Tokens, id string, expa
 		icon = lucide.ChevronUp()
 	}
 	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Center().
-		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary).Shrink(0)
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary).Shrink(0).Expanded(expanded)
 	if b.Hovered() {
 		b.TextColor(tk.Text).Background(tk.FillTertiary)
 	}
 	b.Children(func() { ui.Icon(c, icon).FontSize(15) })
 	if b.Clicked() {
-		a.togglePageDetails(id)
+		onClick()
 	}
 }
 
@@ -2259,8 +2369,15 @@ func (a *app) renderMobileStage(c *ui.Context, tk *theme.Tokens, pages []*pageRe
 	cols := min(n, 5)
 	rows := (n + cols - 1) / cols
 	winW, winH := c.Size()
+	const hintH = 18
+	hintText := a.tr("ui.mobile.hint")
+	showHint := n > 1
+	hintSpace := float32(0)
+	if showHint {
+		hintSpace = hintH + stagePadding
+	}
 	regionW := winW - panelWidth - 2*stagePadding
-	regionH := winH - barH - toolbarHeight - 2*stagePadding
+	regionH := winH - barH - toolbarHeight - 2*stagePadding - hintSpace
 	if regionW < 1 {
 		regionW = 1
 	}
@@ -2272,13 +2389,18 @@ func (a *app) renderMobileStage(c *ui.Context, tk *theme.Tokens, pages []*pageRe
 	if slotW < 1 {
 		slotW = 1
 	}
-	const labelH = 24
-	slotH := (regionH-gap*float32(rows-1))/float32(rows) - labelH
+	slotH := (regionH-gap*float32(rows-1))/float32(rows) - (mobileLabelH + mobileSlotGap)
 	if slotH < 1 {
 		slotH = 1
 	}
 
 	ui.Column(c).Grow(1).MinHeight(0).Gap(stagePadding).Padding(stagePadding).AlignItems(ui.Stretch).Children(func() {
+		if showHint {
+			ui.Row(c).Height(hintH).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.Info()).FontSize(12).TextColor(tk.TextTertiary).Shrink(0)
+				ui.Text(c, hintText).FontSize(11).TextColor(tk.TextTertiary).Grow(1).MinWidth(0).SingleLine().Tooltip(hintText)
+			})
+		}
 		for start := 0; start < n; start += cols {
 			rowPages := pages[start:min(start+cols, n)]
 			ui.Row(c).Grow(1).MinHeight(0).Gap(stagePadding).Justify(ui.Center).Children(func() {
@@ -2290,10 +2412,17 @@ func (a *app) renderMobileStage(c *ui.Context, tk *theme.Tokens, pages []*pageRe
 	})
 }
 
-// mobileSlot renders one page in a fixed-width mobile grid cell.
+// mobileSlot renders one page in a fixed-width mobile grid cell. The primary
+// carries a badge and accent border, and a stage-level hint explains that only
+// operations on the primary drive the followers.
 func (a *app) mobileSlot(c *ui.Context, tk *theme.Tokens, p *pageRecord, slotW, slotH float32, zoom float64, st appState) {
-	ui.Column(c).Width(slotW).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, p.name).FontSize(12).Bold().TextColor(tk.TextHeading).SingleLine()
+	ui.Column(c).Width(slotW).Gap(mobileSlotGap).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Width(slotW).Height(mobileLabelH).Gap(5).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			if p.isPrimary {
+				display.Tag(c, a.tr("ui.page.primary"), display.TagProps{Color: display.TagProcessing, Size: theme.Small, Round: true}).Shrink(0)
+			}
+			ui.Text(c, p.name).FontSize(12).Bold().TextColor(tk.TextHeading).SingleLine().MinWidth(0).Tooltip(p.name)
+		})
 		tw, th := float32(p.resW), float32(p.resH)
 		if tw < 1 {
 			tw = 390
@@ -2305,7 +2434,13 @@ func (a *app) mobileSlot(c *ui.Context, tk *theme.Tokens, p *pageRecord, slotW, 
 		if fit <= 0 {
 			fit = 0.05
 		}
-		ui.Box(c).Width(tw*fit).Height(th*fit).Clip().Radius(8).Border(1, tk.Border).Children(func() {
+		boxBorder := tk.Border
+		borderW := float32(1)
+		if p.isPrimary {
+			boxBorder = tk.Primary
+			borderW = 2
+		}
+		ui.Box(c).Width(tw*fit).Height(th*fit).Clip().Radius(8).Border(borderW, boxBorder).Children(func() {
 			a.placePageView(c, p, tw*fit, th*fit, zoom, st.PrimaryOnly && !p.isPrimary)
 			if st.PrimaryOnly && !p.isPrimary {
 				a.primaryOnlyMask(c, tk)
@@ -2347,7 +2482,7 @@ func (a *app) pausedMask(c *ui.Context, tk *theme.Tokens, ps pageState, compact 
 		if ps.Error != nil {
 			reason = syncErrorReason(ps.Error.Code, a.currentLang())
 		} else if ps.NavError != nil {
-			reason = navErrorReason(ps.NavError.Name, a.currentLang())
+			reason = navErrorReason(ps.NavError.Name, a.currentLang(), ps.simulatedOffline)
 		}
 		if reason != "" {
 			ui.Text(c, reason).FontSize(12).TextColor(tk.Text).Wrap()
@@ -2590,9 +2725,14 @@ func syncErrorReason(code, lang string) string {
 	return trLang(lang, "syncerr.REPLAY_FAILED")
 }
 
-// navErrorReason renders a page load-failure label as a human sentence. Unknown
-// labels fall back to a generic message that still names the failure.
-func navErrorReason(name, lang string) string {
+// navErrorReason renders a page load-failure label as a human sentence. A page
+// whose offline simulation is active always gets the simulation explanation
+// instead of telling the user to check a network that is intentionally off.
+// Unknown labels fall back to a generic message that still names the failure.
+func navErrorReason(name, lang string, simulatedOffline bool) string {
+	if simulatedOffline {
+		return trLang(lang, "naverr.simulatedOffline")
+	}
 	key := "naverr." + name
 	if s := trLang(lang, key); s != key {
 		return s
