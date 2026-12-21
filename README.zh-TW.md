@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.5 可於單一視窗開啟 1–10 個頁面（既支援單頁快速檢查，也支援多頁變體對照）。你在**主頁**上點擊、輸入、捲動及送出，其餘頁面會依序即時重播相同操作。把各頁面指向不同語言、網域或環境，就能讓同一條流程在所有版本上同步走一遍，並留下截圖與可回放的腳本。Windows 也支援為每個頁面獨立模擬離線、延遲與頻寬限制。
+Peapod v0.19.6 可於單一視窗開啟 1–10 個頁面（既支援單頁快速檢查，也支援多頁變體對照）。你在**主頁**上點擊、輸入、捲動及送出，其餘頁面會依序即時重播相同操作。把各頁面指向不同語言、網域或環境，就能讓同一條流程在所有版本上同步走一遍，並留下截圖與可回放的腳本。Windows 也支援為每個頁面獨立模擬離線、延遲與頻寬限制。
 
 這是一款以 [MyGo](https://github.com/egoist/mygo) 打造的原生 Go 應用程式，介面採用 [Lobe MyGo](https://github.com/lobehub/lobe-mygo) 元件（Lobe UI 設計語言的原生 Go 實作）。它以單一執行檔提供，直接使用系統 WebView，不內建瀏覽器。
 
@@ -131,7 +131,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-來源證明同時涵蓋 `SHA256SUMS` 及其 cosign bundle。若只接受某個特定版本，將正規表示式換成 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.5'`。`--ignore-missing`（GNU coreutils）只核對已下載的檔案；macOS 的 `shasum` 不支援此參數，需下載全部資產，或先將 `SHA256SUMS` 中自己檔案的幾行篩出再執行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <檔案> -Algorithm SHA256`（或 `certutil -hashfile <檔案> SHA256`）核對單一檔案的雜湊。
+來源證明同時涵蓋 `SHA256SUMS` 及其 cosign bundle。若只接受某個特定版本，將正規表示式換成 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.6'`。`--ignore-missing`（GNU coreutils）只核對已下載的檔案；macOS 的 `shasum` 不支援此參數，需下載全部資產，或先將 `SHA256SUMS` 中自己檔案的幾行篩出再執行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <檔案> -Algorithm SHA256`（或 `certutil -hashfile <檔案> SHA256`）核對單一檔案的雜湊。
 
 ## 讓 AI agent 接手操作（MCP）
 

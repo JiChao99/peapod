@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.5 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
+Peapod v0.19.6 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
 
 It is a native Go app built with [MyGo](https://github.com/egoist/mygo), with its interface made from [Lobe MyGo](https://github.com/lobehub/lobe-mygo) components (the Lobe UI design language for native Go). It ships as a single binary that uses the system webview, with no bundled browser.
 
@@ -126,7 +126,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.5'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
+The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.6'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
 
 ## Let an AI agent drive it (MCP)
 
