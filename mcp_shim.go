@@ -126,7 +126,7 @@ func newMCPShim(stdin io.Reader, stdout, stderr io.Writer, discoveryPath string,
 // runMCPShim is the stdio MCP server entry point for `Peapod mcp`.
 func runMCPShim(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
 	if os.Getenv("PEAPOD_MCP_DISABLE") != "" {
-		return errors.New("Peapod MCP is disabled (PEAPOD_MCP_DISABLE is set)")
+		return errors.New("peapod MCP is disabled (PEAPOD_MCP_DISABLE is set)")
 	}
 	path, err := mcpDiscoveryPath()
 	if err != nil {
@@ -237,7 +237,7 @@ func (s *mcpShim) ensureReady(ctx context.Context) (mcpDiscovery, error) {
 			lastErr = err
 		}
 		if !time.Now().Before(deadline) {
-			return mcpDiscovery{}, fmt.Errorf("Peapod is not running and its MCP server did not become ready within %s (%v); start Peapod, then retry", s.startupWait, lastErr)
+			return mcpDiscovery{}, fmt.Errorf("peapod is not running and its MCP server did not become ready within %s (%v); start Peapod, then retry", s.startupWait, lastErr)
 		}
 		select {
 		case <-ctx.Done():
