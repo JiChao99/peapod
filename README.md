@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.19.6 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
+Peapod v0.20.0 opens 1–10 pages in one window (single-page checks and multi-page variant comparison). You click, type, scroll and submit on the **primary** page; every other page replays the same operations live, in order. Point the pages at different languages, domains or environments and you can walk through one flow on all of them at once, then keep screenshots and a replayable script of what happened. On Windows, each page can also simulate offline, latency, and bandwidth conditions independently.
 
 It is a native Go app built with [MyGo](https://github.com/egoist/mygo), with its interface made from [Lobe MyGo](https://github.com/lobehub/lobe-mygo) components (the Lobe UI design language for native Go). It ships as a single binary that uses the system webview, with no bundled browser.
 
@@ -126,9 +126,19 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.19.6'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
+The attestation step also covers `SHA256SUMS` and its cosign bundle. To require one specific release, replace the regex with `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.20.0'`. `--ignore-missing` (GNU coreutils) checks only the assets you downloaded; on macOS, either download every listed asset or keep only the lines for your files in a copy of `SHA256SUMS` before running `shasum -a 256 -c`. On Windows, `Get-FileHash <file> -Algorithm SHA256` (or `certutil -hashfile <file> SHA256`) checks a single file's hash.
 
 ## Let an AI agent drive it (MCP)
+
+### Copy this to your agent
+
+```text
+Install Peapod from https://github.com/JiChao99/peapod/releases/latest (prefer the portable .tar.gz for this OS/arch).
+Add a stdio MCP server named `peapod`: command = the Peapod executable, args = ["mcp"] (reload MCP servers if needed).
+Install Peapod's usage guide with `<Peapod executable> skill --install` (or print it with `<Peapod executable> skill`), then use Peapod's MCP tools to test and verify: <describe what to test or verify>.
+```
+
+The `mcp` shim reads `mcp.json` and starts Peapod when needed, so no port or token goes into the agent config. See **[docs/mcp.md](docs/mcp.md)** for detailed setup, the bundled skill and the full tool reference.
 
 When Peapod starts, it serves a Streamable-HTTP MCP endpoint on a random `127.0.0.1` port. A new bearer token is generated for each run, and both the endpoint and token are written to a discovery file that only your user can read:
 
@@ -140,7 +150,7 @@ When Peapod starts, it serves a Streamable-HTTP MCP endpoint on a random `127.0.
 
 Tools: `peapod_status`, `peapod_start`, `peapod_stop`, `peapod_navigate`, `peapod_reload`, `peapod_set_sync`, `peapod_send_operation`, `peapod_replay`, `peapod_screenshot`, `peapod_verify`, `peapod_diagnostics`.
 
-Client configuration, the full tool reference, the recording format and an example agent workflow are in **[docs/mcp.md](docs/mcp.md)**. Set `PEAPOD_MCP_DISABLE=1` to turn the server off.
+The `mcp` shim reads this file at connect time and starts Peapod when needed, so the port/token rotation never breaks the agent config. Direct Streamable-HTTP clients must also read `mcp.json` when they connect instead of caching it. Client configuration, the full tool reference, the recording format and an example agent workflow are in **[docs/mcp.md](docs/mcp.md)**. Set `PEAPOD_MCP_DISABLE=1` to turn the server off.
 
 MCP navigation to localhost, loopback, private, link-local or mDNS addresses is warned about by default but is never blocked. `peapod_start`, `peapod_navigate` and each page's `peapod_status` entry expose `warnings`; redirects and mapped follower URLs update them. In Settings, the exact-host/IP allowlist suppresses those warnings without changing access. Peapod does not resolve DNS to classify destinations.
 
@@ -193,7 +203,7 @@ CI runs the same build, vet and test steps on Windows, macOS and Linux. The **Bu
 
 - [MyGo](https://github.com/egoist/mygo) provides the native Go UI and packaging.
 - [Lobe MyGo](https://github.com/lobehub/lobe-mygo) supplies the panel's components, theme and [Lucide](https://lucide.dev) icons.
-- The MCP server's shape (a loopback Streamable-HTTP endpoint with a per-run token) follows [pinky](https://github.com/DIYgod/pinky).
+- The MCP server's shape (a loopback Streamable-HTTP endpoint with a per-run token), the static stdio bridge (`Peapod mcp`) and the bundled agent skill follow [pinky](https://github.com/DIYgod/pinky).
 
 ## License
 
