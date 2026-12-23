@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"log"
+	"os"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -10,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const appVersion = "0.19.6"
+const appVersion = "0.20.0"
 
 // iconSmallPNG is a simplified bold rendition of the logo for small sizes
 // (taskbar, tray, panel mark). Fine detail (pod ring, dots, leaf) does not
@@ -22,6 +23,12 @@ const appVersion = "0.19.6"
 var iconSmallPNG []byte
 
 func main() {
+	if len(os.Args) > 1 {
+		prepareCLIOutput()
+	}
+	if code, handled := runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
 	a := newApp()
 	if err := a.loadSettings(); err != nil {
 		log.Printf("load settings: %v", err)
