@@ -22,12 +22,10 @@ import (
 func testPeapodMCPUpstream(t *testing.T, token string) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	srv := sdk.NewServer(&sdk.Implementation{Name: "peapod-test", Version: "test"}, nil)
-	type echoIn struct {
-		Text string `json:"text"`
-	}
-	sdk.AddTool(srv, &sdk.Tool{Name: "echo", Description: "Echo text back."},
-		func(_ context.Context, _ *sdk.CallToolRequest, in echoIn) (*sdk.CallToolResult, any, error) {
-			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "echo: " + in.Text}}}, nil, nil
+	type statusIn struct{}
+	sdk.AddTool(srv, &sdk.Tool{Name: "peapod_status", Description: "Return test status."},
+		func(_ context.Context, _ *sdk.CallToolRequest, _ statusIn) (*sdk.CallToolResult, any, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "status-ok"}}}, nil, nil
 		})
 	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil)
 	var deletes atomic.Int32
@@ -54,113 +52,182 @@ func writeTestDiscovery(t *testing.T, path, url, token string) {
 	}
 }
 
-func TestMCPShimAutoStartsAndForwards(t *testing.T) {
-	const token = "test-token"
-	ts, deletes := testPeapodMCPUpstream(t, token)
-	discPath := filepath.Join(t.TempDir(), "Peapod", "mcp.json")
+type shimTestSession struct {
+	t     *testing.T
+	inW   *io.PipeWriter
+	outR  *io.PipeReader
+	outW  *io.PipeWriter
+	lines chan string
+	errCh chan error
+	shim  *mcpShim
+}
 
+func startShimTestSession(t *testing.T, discPath string, startApp func() error) *shimTestSession {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	var starts atomic.Int32
-	startApp := func() error {
-		starts.Add(1)
-		writeTestDiscovery(t, discPath, ts.URL+"/mcp", token)
-		return nil
-	}
 	shim := newMCPShim(inR, outW, io.Discard, discPath, startApp)
 	shim.startupWait = 5 * time.Second
 	shim.probeWait = 500 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- shim.run(ctx)
+		cancel()
 	}()
-
 	lines := make(chan string, 16)
 	go func() {
 		sc := bufio.NewScanner(outR)
-		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 		for sc.Scan() {
 			lines <- sc.Text()
 		}
 		close(lines)
 	}()
+	s := &shimTestSession{t: t, inW: inW, outR: outR, outW: outW, lines: lines, errCh: errCh, shim: shim}
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = outW.Close()
+		_ = outR.Close()
+	})
+	return s
+}
 
-	send := func(s string) {
-		t.Helper()
-		if _, err := io.WriteString(inW, s+"\n"); err != nil {
-			t.Fatalf("write stdin: %v", err)
-		}
+func (s *shimTestSession) send(msg string) {
+	s.t.Helper()
+	if _, err := io.WriteString(s.inW, msg+"\n"); err != nil {
+		s.t.Fatalf("write stdin: %v", err)
 	}
-	read := func() map[string]any {
-		t.Helper()
-		select {
-		case line, ok := <-lines:
-			if !ok {
-				t.Fatal("stdout closed")
-			}
-			var msg map[string]any
-			if err := json.Unmarshal([]byte(line), &msg); err != nil {
-				t.Fatalf("response is not JSON: %q: %v", line, err)
-			}
-			return msg
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for response")
-			return nil
-		}
-	}
-	expectExit := func() {
-		t.Helper()
-		select {
-		case err := <-errCh:
-			if err != nil {
-				t.Fatalf("shim run: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("shim did not exit after stdin closed")
-		}
-	}
-	expectID := func(msg map[string]any, want float64) {
-		t.Helper()
-		if msg["id"] != want {
-			t.Fatalf("response id = %v, want %v: %v", msg["id"], want, msg)
-		}
-		if _, ok := msg["error"]; ok {
-			t.Fatalf("unexpected JSON-RPC error: %v", msg["error"])
-		}
-	}
+}
 
-	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shim-test","version":"1"}}}`)
-	initReply := read()
-	expectID(initReply, 1)
-	if starts.Load() != 1 {
-		t.Fatalf("startApp calls = %d, want 1", starts.Load())
+func (s *shimTestSession) read() map[string]any {
+	s.t.Helper()
+	select {
+	case line, ok := <-s.lines:
+		if !ok {
+			s.t.Fatal("stdout closed")
+		}
+		var msg map[string]any
+		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			s.t.Fatalf("response is not JSON: %q: %v", line, err)
+		}
+		return msg
+	case <-time.After(5 * time.Second):
+		s.t.Fatal("timed out waiting for response")
+		return nil
 	}
-	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
-	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	listReply := read()
-	expectID(listReply, 2)
+}
+
+func (s *shimTestSession) expectOK(id float64) map[string]any {
+	s.t.Helper()
+	msg := s.read()
+	if msg["id"] != id {
+		s.t.Fatalf("response id = %v, want %v: %v", msg["id"], id, msg)
+	}
+	if _, ok := msg["error"]; ok {
+		s.t.Fatalf("unexpected JSON-RPC error: %v", msg["error"])
+	}
+	return msg
+}
+
+func (s *shimTestSession) initialize() {
+	s.t.Helper()
+	s.send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shim-test","version":"1"}}}`)
+	initReply := s.expectOK(1)
+	result, _ := initReply["result"].(map[string]any)
+	serverInfo, _ := result["serverInfo"].(map[string]any)
+	if serverInfo["name"] != "peapod" {
+		s.t.Fatalf("initialize serverInfo = %v, want peapod", result["serverInfo"])
+	}
+	s.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+}
+
+func (s *shimTestSession) closeAndWait() {
+	s.t.Helper()
+	if err := s.inW.Close(); err != nil {
+		s.t.Fatal(err)
+	}
+	select {
+	case err := <-s.errCh:
+		if err != nil {
+			s.t.Fatalf("shim run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		s.t.Fatal("shim did not exit after stdin closed")
+	}
+	_ = s.outW.Close()
+}
+
+func TestPeapodToolCatalog(t *testing.T) {
+	tools, err := peapodToolCatalog()
+	if err != nil {
+		t.Fatalf("peapodToolCatalog: %v", err)
+	}
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.Name] = true
+		if tool.InputSchema == nil {
+			t.Errorf("tool %s has no input schema", tool.Name)
+		}
+	}
+	for _, want := range []string{"peapod_status", "peapod_start", "peapod_verify", "peapod_diagnostics"} {
+		if !names[want] {
+			t.Errorf("tool catalog missing %s (got %v)", want, names)
+		}
+	}
+}
+
+func TestMCPShimDefersAppStartUntilToolCall(t *testing.T) {
+	const token = "test-token"
+	ts, deletes := testPeapodMCPUpstream(t, token)
+	discPath := filepath.Join(t.TempDir(), "Peapod", "mcp.json")
+	var starts atomic.Int32
+	s := startShimTestSession(t, discPath, func() error {
+		starts.Add(1)
+		writeTestDiscovery(t, discPath, ts.URL+"/mcp", token)
+		return nil
+	})
+
+	// Startup handshake and tool discovery must not launch the Peapod app.
+	s.initialize()
+	if starts.Load() != 0 {
+		t.Fatalf("startApp called during initialize")
+	}
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	listReply := s.expectOK(2)
 	result, _ := listReply["result"].(map[string]any)
 	tools, _ := result["tools"].([]any)
-	if len(tools) != 1 {
-		t.Fatalf("tools/list returned %v, want one tool", result["tools"])
+	if len(tools) < 10 {
+		t.Fatalf("tools/list returned %d tools, want Peapod's tool set", len(tools))
 	}
-	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}`)
-	callReply := read()
-	expectID(callReply, 3)
-	raw, _ := json.Marshal(callReply)
-	if !strings.Contains(string(raw), "echo: hi") {
-		t.Fatalf("tool result = %s, want echo: hi", raw)
+	if starts.Load() != 0 {
+		t.Fatalf("startApp called during tools/list")
 	}
 
-	if err := inW.Close(); err != nil {
-		t.Fatal(err)
+	// The first real tool call starts Peapod and connects upstream.
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"peapod_status","arguments":{}}}`)
+	callReply := s.expectOK(3)
+	raw, _ := json.Marshal(callReply)
+	if !strings.Contains(string(raw), "status-ok") {
+		t.Fatalf("tool result = %s, want status-ok", raw)
 	}
-	expectExit()
-	_ = outW.Close()
+	if starts.Load() != 1 {
+		t.Fatalf("startApp calls = %d, want 1 after first tool call", starts.Load())
+	}
+
+	// Later tool calls reuse the same upstream MCP session.
+	s.send(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"peapod_status","arguments":{}}}`)
+	second := s.expectOK(4)
+	if raw, _ := json.Marshal(second); !strings.Contains(string(raw), "status-ok") {
+		t.Fatalf("second tool result = %s, want status-ok", raw)
+	}
+	if starts.Load() != 1 {
+		t.Fatalf("startApp calls = %d, want 1 across multiple tool calls", starts.Load())
+	}
+
+	s.closeAndWait()
 	if deletes.Load() == 0 {
-		t.Fatal("shim did not DELETE its upstream MCP session")
+		t.Fatal("shim did not close its upstream MCP session")
 	}
 }
 
@@ -170,49 +237,25 @@ func TestMCPShimUsesLiveEndpointWithoutStartingApp(t *testing.T) {
 	discPath := filepath.Join(t.TempDir(), "mcp.json")
 	writeTestDiscovery(t, discPath, ts.URL+"/mcp", token)
 	var starts atomic.Int32
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	shim := newMCPShim(inR, outW, io.Discard, discPath, func() error {
+	s := startShimTestSession(t, discPath, func() error {
 		starts.Add(1)
 		return nil
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	errCh := make(chan error, 1)
-	go func() { errCh <- shim.run(ctx) }()
-	lines := make(chan string, 4)
-	go func() {
-		sc := bufio.NewScanner(outR)
-		for sc.Scan() {
-			lines <- sc.Text()
-		}
-		close(lines)
-	}()
-	io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shim-test","version":"1"}}}`+"\n")
-	select {
-	case line := <-lines:
-		if !strings.Contains(line, `"id":1`) || !strings.Contains(line, `"result"`) {
-			t.Fatalf("unexpected initialize response: %s", line)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for initialize response")
+	s.initialize()
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	s.expectOK(2)
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"peapod_status","arguments":{}}}`)
+	reply := s.expectOK(3)
+	if raw, _ := json.Marshal(reply); !strings.Contains(string(raw), "status-ok") {
+		t.Fatalf("tool result = %s, want status-ok", raw)
 	}
 	if starts.Load() != 0 {
 		t.Fatalf("startApp called %d times for a live endpoint", starts.Load())
 	}
-	inW.Close()
-	select {
-	case err := <-errCh:
-		if err != nil {
-			t.Fatalf("shim run: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("shim did not exit after stdin closed")
-	}
-	_ = outW.Close()
+	s.closeAndWait()
 }
 
-func TestMCPShimReturnsJSONRPCErrorOnHTTPError(t *testing.T) {
+func TestMCPShimReturnsErrorOnUpstreamHTTPError(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			http.Error(w, "Accept must contain 'text/event-stream' for GET requests", http.StatusBadRequest)
@@ -223,36 +266,24 @@ func TestMCPShimReturnsJSONRPCErrorOnHTTPError(t *testing.T) {
 	defer ts.Close()
 	discPath := filepath.Join(t.TempDir(), "mcp.json")
 	writeTestDiscovery(t, discPath, ts.URL+"/mcp", "good-token")
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	shim := newMCPShim(inR, outW, io.Discard, discPath, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	errCh := make(chan error, 1)
-	go func() { errCh <- shim.run(ctx) }()
-	io.WriteString(inW, `{"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shim-test","version":"1"}}}`+"\n")
-	sc := bufio.NewScanner(outR)
-	if !sc.Scan() {
-		t.Fatalf("no error response: %v", sc.Err())
-	}
-	var msg map[string]any
-	if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
-		t.Fatalf("invalid JSON response %q: %v", sc.Text(), err)
-	}
-	if msg["id"] != float64(7) {
-		t.Fatalf("id = %v, want 7", msg["id"])
+	s := startShimTestSession(t, discPath, nil)
+	s.initialize()
+	s.send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	s.expectOK(2)
+	s.send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"peapod_status","arguments":{}}}`)
+	msg := s.read()
+	if msg["id"] != float64(3) {
+		t.Fatalf("id = %v, want 3", msg["id"])
 	}
 	errObj, _ := msg["error"].(map[string]any)
-	if errObj == nil || !strings.Contains(fmt.Sprint(errObj["message"]), "HTTP 401") {
-		t.Fatalf("error = %v, want HTTP 401", msg["error"])
+	if errObj == nil {
+		t.Fatalf("error = %v, want upstream HTTP error", msg["error"])
 	}
-	inW.Close()
-	select {
-	case <-errCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("shim did not exit after stdin closed")
+	errText := fmt.Sprint(errObj["message"])
+	if !strings.Contains(errText, "401") && !strings.Contains(errText, "Unauthorized") {
+		t.Fatalf("error = %v, want upstream HTTP 401/Unauthorized", msg["error"])
 	}
-	_ = outW.Close()
+	s.closeAndWait()
 }
 
 func TestEndpointAliveRequiresPeapodProbeResponse(t *testing.T) {
@@ -344,72 +375,6 @@ func TestStartLockPreventsDuplicateStarts(t *testing.T) {
 		t.Fatal("stale lock was not recovered")
 	}
 	releaseC()
-}
-
-func TestMCPShimJSONResponseAndProtocolVersion(t *testing.T) {
-	var sawProtocolHeader atomic.Bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			http.Error(w, "Accept must contain 'text/event-stream' for GET requests", http.StatusBadRequest)
-			return
-		}
-		body, _ := io.ReadAll(r.Body)
-		var req map[string]any
-		json.Unmarshal(body, &req)
-		if req["id"] == float64(1) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}`)
-			return
-		}
-		if r.Header.Get("MCP-Protocol-Version") == "2025-06-18" {
-			sawProtocolHeader.Store(true)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{}}`)
-	}))
-	defer ts.Close()
-	discPath := filepath.Join(t.TempDir(), "mcp.json")
-	writeTestDiscovery(t, discPath, ts.URL+"/mcp", "tok")
-	input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}` + "\n" +
-		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
-	var out bytes.Buffer
-	shim := newMCPShim(strings.NewReader(input), &out, io.Discard, discPath, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := shim.run(ctx); err != nil {
-		t.Fatalf("shim run: %v", err)
-	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[0], `"protocolVersion":"2025-06-18"`) || !strings.Contains(lines[1], `"id":2`) {
-		t.Fatalf("unexpected stdout lines: %q", out.String())
-	}
-	if !sawProtocolHeader.Load() {
-		t.Fatal("subsequent request did not forward MCP-Protocol-Version")
-	}
-}
-
-func TestCopySSEMessages(t *testing.T) {
-	input := ": keepalive\r\n\r\nevent: message\r\ndata: {\"a\":1}\r\n\r\n" +
-		"event: message\ndata: {\"b\":\ndata: 2}\n\n" +
-		"data: {\"last\":true}\n"
-	var got []string
-	err := copySSEMessages(strings.NewReader(input), func(data []byte) error {
-		got = append(got, string(data))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{`{"a":1}`, "{\"b\":\n2}", `{"last":true}`}
-	if len(got) != len(want) {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("event %d = %q, want %q", i, got[i], want[i])
-		}
-	}
 }
 
 func TestSkillInstallAndCLI(t *testing.T) {

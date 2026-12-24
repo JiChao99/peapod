@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,13 +15,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
 	mcpShimStartupTimeout = 20 * time.Second
 	mcpShimProbeTimeout   = 1 * time.Second
 	mcpShimRequestTimeout = 180 * time.Second
-	mcpShimShutdownGrace  = 5 * time.Second
 	mcpShimStartLockStale = 30 * time.Second
 )
 
@@ -71,27 +70,22 @@ func readMCPDiscovery(path string) (mcpDiscovery, error) {
 	return d, nil
 }
 
-// mcpShim bridges an MCP client's stdio transport to Peapod's loopback
-// Streamable-HTTP endpoint. The client config only names the Peapod executable
-// with the argument "mcp"; the per-run port and token are read from the
-// discovery file at connect time and never live in the client config.
+// mcpShim exposes Peapod's MCP tools over stdio. The client config only names
+// the Peapod executable with the argument "mcp". Startup and tools/list are
+// served locally without launching the GUI; Peapod is started and connected
+// only when the first tool call actually needs it.
 type mcpShim struct {
 	stdin         io.Reader
 	stdout        io.Writer
 	stderr        io.Writer
 	discoveryPath string
 	startApp      func() error
-	client        *http.Client
+	probeClient   *http.Client
 	startupWait   time.Duration
 	probeWait     time.Duration
 
-	outMu           sync.Mutex
-	sessionMu       sync.Mutex
-	protoMu         sync.Mutex
-	sessionID       string
-	protocolVersion string
-	disc            mcpDiscovery
-	wg              sync.WaitGroup
+	upMu     sync.Mutex
+	upstream *sdk.ClientSession
 }
 
 func newMCPShim(stdin io.Reader, stdout, stderr io.Writer, discoveryPath string, startApp func() error) *mcpShim {
@@ -110,10 +104,8 @@ func newMCPShim(stdin io.Reader, stdout, stderr io.Writer, discoveryPath string,
 		stderr:        stderr,
 		discoveryPath: discoveryPath,
 		startApp:      startApp,
-		client: &http.Client{
+		probeClient: &http.Client{
 			Transport: transport,
-			// Never follow a redirect: the discovery file is loopback-only and
-			// the bearer token must not leave it.
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -136,78 +128,179 @@ func runMCPShim(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) 
 }
 
 func (s *mcpShim) run(ctx context.Context) error {
-	disc, err := s.ensureReady(ctx)
+	srv, err := s.newServer()
 	if err != nil {
 		return err
 	}
-	s.disc = disc
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	finish := func() {
-		done := make(chan struct{})
-		go func() {
-			s.wg.Wait()
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(mcpShimShutdownGrace):
-			cancel()
-			<-done
-		}
-		s.closeUpstream()
+	defer s.closeUpstream()
+	err = srv.Run(ctx, &sdk.IOTransport{
+		Reader: nopReadCloser{s.stdin},
+		Writer: nopWriteCloser{s.stdout},
+	})
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
 	}
-
-	reader := bufio.NewReaderSize(s.stdin, 64*1024)
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		if msg := bytes.TrimSpace(line); len(msg) > 0 {
-			if !json.Valid(msg) {
-				fmt.Fprintf(s.stderr, "peapod MCP bridge: ignored invalid JSON-RPC line\n")
-			} else {
-				msg = append([]byte(nil), msg...)
-				if s.mustForwardSynchronously(msg) {
-					s.forward(runCtx, msg)
-				} else {
-					s.wg.Add(1)
-					go func() {
-						defer s.wg.Done()
-						s.forward(runCtx, msg)
-					}()
-				}
-			}
-		}
-		if readErr != nil {
-			if readErr != io.EOF && !errors.Is(readErr, context.Canceled) {
-				finish()
-				return readErr
-			}
-			break
-		}
+	if s.stderr != nil {
+		fmt.Fprintf(s.stderr, "peapod MCP bridge: %v\n", err)
 	}
-	finish()
-	return nil
+	return err
 }
 
-// mustForwardSynchronously keeps the initialize handshake, notifications
-// (including notifications/initialized) and anything before a session exists
-// in wire order. Normal requests after the handshake run concurrently.
-func (s *mcpShim) mustForwardSynchronously(msg []byte) bool {
-	var peek struct {
-		Method string          `json:"method"`
-		ID     json.RawMessage `json:"id"`
+type nopReadCloser struct{ io.Reader }
+
+func (nopReadCloser) Close() error { return nil }
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// newServer builds an MCP server with Peapod's real tool definitions. The
+// definitions are produced by the same registerMCPTools used by the app, so
+// schemas stay in sync without running the app during agent startup.
+func (s *mcpShim) newServer() (*sdk.Server, error) {
+	tools, err := peapodToolCatalog()
+	if err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(msg, &peek) != nil {
-		return true
+	srv := sdk.NewServer(&sdk.Implementation{Name: "peapod", Title: "Peapod", Version: appVersion},
+		&sdk.ServerOptions{Instructions: mcpInstructions})
+	for _, tool := range tools {
+		srv.AddTool(tool, s.callTool)
 	}
-	if peek.Method == "initialize" {
-		return true
+	return srv, nil
+}
+
+func peapodToolCatalog() ([]*sdk.Tool, error) {
+	meta := sdk.NewServer(&sdk.Implementation{Name: "peapod", Title: "Peapod", Version: appVersion},
+		&sdk.ServerOptions{Instructions: mcpInstructions})
+	// Registering tools only captures handlers; nothing invokes the empty app.
+	(&app{}).registerMCPTools(meta)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st, ct := sdk.NewInMemoryTransports()
+	ss, err := meta.Connect(ctx, st, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build tool catalog: %w", err)
 	}
-	if len(peek.ID) == 0 {
-		return true
+	defer ss.Close()
+	client := sdk.NewClient(&sdk.Implementation{Name: "peapod-mcp-bridge", Version: appVersion}, nil)
+	cs, err := client.Connect(ctx, ct, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build tool catalog: %w", err)
 	}
-	return s.getSessionID() == ""
+	defer cs.Close()
+	res, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("list tool catalog: %w", err)
+	}
+	return res.Tools, nil
+}
+
+func (s *mcpShim) callTool(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+	cs, err := s.ensureUpstream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	args := any(map[string]any{})
+	if raw := req.Params.Arguments; len(raw) > 0 {
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, fmt.Errorf("invalid tool arguments: %w", err)
+		}
+		args = v
+	}
+	params := &sdk.CallToolParams{
+		Name:           req.Params.Name,
+		Arguments:      args,
+		InputResponses: req.Params.InputResponses,
+		RequestState:   req.Params.RequestState,
+	}
+	params.Meta = req.Params.Meta
+	callCtx, cancel := context.WithTimeout(ctx, mcpShimRequestTimeout)
+	defer cancel()
+	res, err := cs.CallTool(callCtx, params)
+	if err != nil {
+		s.dropUpstream(cs)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return res, nil
+}
+
+func (s *mcpShim) ensureUpstream(ctx context.Context) (*sdk.ClientSession, error) {
+	s.upMu.Lock()
+	defer s.upMu.Unlock()
+	if s.upstream != nil {
+		return s.upstream, nil
+	}
+	disc, err := s.ensureReady(ctx)
+	if err != nil {
+		return nil, err
+	}
+	base := &http.Transport{
+		Proxy: nil,
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ResponseHeaderTimeout: mcpShimRequestTimeout,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       60 * time.Second,
+	}
+	httpClient := &http.Client{
+		Transport: &mcpAuthTransport{token: disc.Token, next: base},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "peapod-mcp-bridge", Version: appVersion}, nil)
+	connectCtx, cancel := context.WithTimeout(ctx, mcpShimStartupTimeout)
+	defer cancel()
+	cs, err := client.Connect(connectCtx, &sdk.StreamableClientTransport{
+		Endpoint:             disc.URL,
+		HTTPClient:           httpClient,
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("connect to Peapod MCP: %w", err)
+	}
+	s.upstream = cs
+	return cs, nil
+}
+
+type mcpAuthTransport struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (t *mcpAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return t.next.RoundTrip(clone)
+}
+
+func (s *mcpShim) dropUpstream(cs *sdk.ClientSession) {
+	s.upMu.Lock()
+	if s.upstream == cs {
+		s.upstream = nil
+	}
+	s.upMu.Unlock()
+	if cs != nil {
+		_ = cs.Close()
+	}
+}
+
+func (s *mcpShim) closeUpstream() {
+	s.upMu.Lock()
+	cs := s.upstream
+	s.upstream = nil
+	s.upMu.Unlock()
+	if cs != nil {
+		_ = cs.Close()
+	}
 }
 
 func (s *mcpShim) ensureReady(ctx context.Context) (mcpDiscovery, error) {
@@ -285,7 +378,7 @@ func (s *mcpShim) endpointAlive(ctx context.Context, disc mcpDiscovery) bool {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+disc.Token)
-	resp, err := s.client.Do(req)
+	resp, err := s.probeClient.Do(req)
 	if err != nil {
 		return false
 	}
@@ -294,229 +387,6 @@ func (s *mcpShim) endpointAlive(ctx context.Context, disc mcpDiscovery) bool {
 	return resp.StatusCode == http.StatusBadRequest &&
 		strings.Contains(string(body), "Accept") &&
 		strings.Contains(string(body), "text/event-stream")
-}
-
-func (s *mcpShim) getSessionID() string {
-	s.sessionMu.Lock()
-	defer s.sessionMu.Unlock()
-	return s.sessionID
-}
-
-func (s *mcpShim) setSessionID(id string) {
-	if id == "" {
-		return
-	}
-	s.sessionMu.Lock()
-	s.sessionID = id
-	s.sessionMu.Unlock()
-}
-
-func (s *mcpShim) getProtocolVersion() string {
-	s.protoMu.Lock()
-	defer s.protoMu.Unlock()
-	return s.protocolVersion
-}
-
-func (s *mcpShim) setProtocolVersion(v string) {
-	if v == "" {
-		return
-	}
-	s.protoMu.Lock()
-	s.protocolVersion = v
-	s.protoMu.Unlock()
-}
-
-func (s *mcpShim) newRequest(ctx context.Context, method string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequestWithContext(ctx, method, s.disc.URL, body)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.disc.Token)
-	if sid := s.getSessionID(); sid != "" {
-		req.Header.Set("Mcp-Session-Id", sid)
-	}
-	if pv := s.getProtocolVersion(); pv != "" {
-		req.Header.Set("MCP-Protocol-Version", pv)
-	}
-	return req, nil
-}
-
-func (s *mcpShim) forward(ctx context.Context, msg []byte) {
-	reqCtx, cancel := context.WithTimeout(ctx, mcpShimRequestTimeout)
-	defer cancel()
-	req, err := s.newRequest(reqCtx, http.MethodPost, bytes.NewReader(msg))
-	if err != nil {
-		s.failMessage(msg, err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.failMessage(msg, fmt.Errorf("peapod MCP request failed: %w", err))
-		}
-		return
-	}
-	defer resp.Body.Close()
-	s.setSessionID(resp.Header.Get("Mcp-Session-Id"))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		detail := strings.TrimSpace(string(body))
-		if detail == "" {
-			detail = resp.Status
-		}
-		errText := fmt.Sprintf("peapod MCP returned HTTP %d: %s", resp.StatusCode, detail)
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusNotFound {
-			errText += " (Peapod may have restarted; restart this MCP server)"
-		}
-		s.failMessage(msg, errors.New(errText))
-		return
-	}
-	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
-	if strings.HasPrefix(contentType, "text/event-stream") {
-		emitted := false
-		err := copySSEMessages(resp.Body, func(data []byte) error {
-			emitted = true
-			return s.writeMessage(data)
-		})
-		if err != nil && !emitted {
-			s.failMessage(msg, fmt.Errorf("peapod MCP event stream failed: %w", err))
-		}
-		return
-	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		s.failMessage(msg, fmt.Errorf("read peapod MCP response: %w", err))
-		return
-	}
-	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 {
-		if err := s.writeMessage(trimmed); err != nil {
-			fmt.Fprintf(s.stderr, "peapod MCP bridge: write response: %v\n", err)
-		}
-	}
-}
-
-func (s *mcpShim) writeMessage(data []byte) error {
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 {
-		return nil
-	}
-	var observed struct {
-		Result struct {
-			ProtocolVersion string `json:"protocolVersion"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(data, &observed) == nil {
-		s.setProtocolVersion(observed.Result.ProtocolVersion)
-	}
-	var compact bytes.Buffer
-	if err := json.Compact(&compact, data); err == nil {
-		data = compact.Bytes()
-	}
-	s.outMu.Lock()
-	defer s.outMu.Unlock()
-	if _, err := s.stdout.Write(append(data, '\n')); err != nil {
-		return err
-	}
-	return nil
-}
-
-// failMessage turns a transport/HTTP error into a JSON-RPC error response when
-// the outgoing message was a request (not a notification).
-func (s *mcpShim) failMessage(msg []byte, err error) {
-	var peek struct {
-		ID json.RawMessage `json:"id"`
-	}
-	if json.Unmarshal(msg, &peek) != nil || len(peek.ID) == 0 {
-		fmt.Fprintf(s.stderr, "peapod MCP bridge: %v\n", err)
-		return
-	}
-	reply, merr := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      peek.ID,
-		"error": map[string]any{
-			"code":    -32603,
-			"message": err.Error(),
-		},
-	})
-	if merr != nil {
-		fmt.Fprintf(s.stderr, "peapod MCP bridge: %v\n", err)
-		return
-	}
-	if werr := s.writeMessage(reply); werr != nil {
-		fmt.Fprintf(s.stderr, "peapod MCP bridge: write error response: %v\n", werr)
-	}
-}
-
-func (s *mcpShim) closeUpstream() {
-	if s.getSessionID() == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	req, err := s.newRequest(ctx, http.MethodDelete, nil)
-	if err != nil {
-		return
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return
-	}
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	resp.Body.Close()
-}
-
-// copySSEMessages parses a text/event-stream body and calls emit for each
-// event's data payload.
-func copySSEMessages(r io.Reader, emit func([]byte) error) error {
-	br := bufio.NewReaderSize(r, 64*1024)
-	var data bytes.Buffer
-	flush := func() error {
-		if data.Len() == 0 {
-			return nil
-		}
-		payload := bytes.TrimSpace(data.Bytes())
-		data.Reset()
-		if len(payload) == 0 {
-			return nil
-		}
-		return emit(append([]byte(nil), payload...))
-	}
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			line = bytes.TrimRight(line, "\r\n")
-			switch {
-			case len(line) == 0:
-				if ferr := flush(); ferr != nil {
-					return ferr
-				}
-			case bytes.HasPrefix(line, []byte(":")):
-				// SSE comment / keepalive
-			case bytes.HasPrefix(line, []byte("data:")):
-				value := line[len("data:"):]
-				if len(value) > 0 && value[0] == ' ' {
-					value = value[1:]
-				}
-				if data.Len() > 0 {
-					data.WriteByte('\n')
-				}
-				data.Write(value)
-			default:
-				// event:, id:, retry: do not carry message data
-			}
-		}
-		if err != nil {
-			if ferr := flush(); ferr != nil {
-				return ferr
-			}
-			if errors.Is(err, io.EOF) {
-				return nil
-			}
-			return err
-		}
-	}
 }
 
 func startPeapodApp() error {
