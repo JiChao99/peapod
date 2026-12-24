@@ -138,8 +138,8 @@ sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256
 ### これをエージェントにコピー＆ペースト
 
 ```text
-https://github.com/JiChao99/peapod/releases/latest から Peapod をインストールしてください（この OS/アーキテクチャ向けのポータブル .tar.gz を推奨）。
-MCP 設定に `peapod` という名前の stdio サーバーを追加してください：コマンド = Peapod の実行ファイルパス、引数 = ["mcp"]（必要なら MCP を再読み込み）。
+Peapod がすでにインストールされている場合は、そのインストールをそのまま使ってください。まだの場合は https://github.com/JiChao99/peapod/releases/latest からインストールしてください（この OS/アーキテクチャ向けのポータブル .tar.gz を推奨）。
+`peapod` という名前の stdio MCP サーバーがまだ設定されていなければ追加してください：コマンド = Peapod の実行ファイルパス、引数 = ["mcp"]（必要なら MCP を再読み込み）。
 使い方のガイドは `<Peapod の実行ファイル> skill --install` でインストールできます（`<Peapod の実行ファイル> skill` で表示も可能）。その後、Peapod の MCP ツールで次をテスト・検証してください：<テスト・検証したい内容>。
 ```
 

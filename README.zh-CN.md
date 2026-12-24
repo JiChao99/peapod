@@ -133,8 +133,8 @@ sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256
 ### 把这段直接发给 Agent
 
 ```text
-从 https://github.com/JiChao99/peapod/releases/latest 安装 Peapod（优先用适合当前系统/架构的便携 .tar.gz）。
-在 MCP 配置里添加名为 `peapod` 的 stdio 服务：命令 = Peapod 可执行文件路径，参数 = ["mcp"]（如需要请重载 MCP）。
+如果已经安装 Peapod，直接使用现有安装；否则从 https://github.com/JiChao99/peapod/releases/latest 安装（优先用适合当前系统/架构的便携 .tar.gz）。
+如果还没配置 `peapod` stdio MCP 服务，再添加：命令 = Peapod 可执行文件路径，参数 = ["mcp"]（如需要请重载 MCP）。
 运行 `<Peapod 可执行文件> skill --install` 安装使用说明（或运行 `<Peapod 可执行文件> skill` 直接打印），然后用 Peapod 的 MCP 工具测试并验证：<描述要测试或验证什么>。
 ```
 

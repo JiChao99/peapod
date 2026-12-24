@@ -133,8 +133,8 @@ The attestation step also covers `SHA256SUMS` and its cosign bundle. To require 
 ### Copy this to your agent
 
 ```text
-Install Peapod from https://github.com/JiChao99/peapod/releases/latest (prefer the portable .tar.gz for this OS/arch).
-Add a stdio MCP server named `peapod`: command = the Peapod executable, args = ["mcp"] (reload MCP servers if needed).
+If Peapod is already installed, use that installation as-is; otherwise install it from https://github.com/JiChao99/peapod/releases/latest (prefer the portable .tar.gz for this OS/arch).
+If the `peapod` stdio MCP server is not configured yet, add it: command = the Peapod executable, args = ["mcp"] (reload MCP servers if needed).
 Install Peapod's usage guide with `<Peapod executable> skill --install` (or print it with `<Peapod executable> skill`), then use Peapod's MCP tools to test and verify: <describe what to test or verify>.
 ```
 
