@@ -12,7 +12,7 @@ The MCP server is named `peapod` and exposes `peapod_status`, `peapod_start`, `p
 ## Connection
 
 - The agent config must be a **stdio MCP server** whose command is the full path to the Peapod executable and whose argument is `mcp` (for example `{"command":"C:\\...\\Peapod.exe","args":["mcp"]}`, `/Applications/Peapod.app/Contents/MacOS/Peapod` with `["mcp"]`, or `peapod` with `["mcp"]`).
-- The `mcp` shim reads the current discovery file (`mcp.json`) at connect time and starts Peapod if it is not running. Do not hard-code the random port or bearer token from `mcp.json`: they change every launch.
+- The `mcp` shim answers startup/tool discovery locally and reads the discovery file (`mcp.json`) only when the first tool call needs Peapod, starting the app then if it is not running. Do not hard-code the random port or bearer token from `mcp.json`: they change every launch.
 - If a call reports that Peapod restarted or the MCP session ended, restart/reconnect this MCP server.
 - If the shim cannot start a GUI app in this environment, ask the person to open Peapod, then retry.
 

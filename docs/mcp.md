@@ -2,7 +2,7 @@
 
 Peapod exposes a [Model Context Protocol](https://modelcontextprotocol.io) server so a local AI agent can drive and verify a running task — open pages, navigate, replay operations, capture screenshots, and stop — without touching the native panel. This makes Peapod scriptable and self-testable by an agent.
 
-The implementation follows the same shape as [pinky](https://github.com/DIYgod/pinky): a Streamable-HTTP endpoint on loopback, guarded by a per-run bearer token, with cross-origin protection. Local agents should use the bundled stdio bridge (`Peapod mcp`), which reads the discovery file at connect time and starts Peapod if needed; the bundled agent guide is [SKILL.md](SKILL.md).
+The implementation follows the same shape as [pinky](https://github.com/DIYgod/pinky): a Streamable-HTTP endpoint on loopback, guarded by a per-run bearer token, with cross-origin protection. Local agents should use the bundled stdio bridge (`Peapod mcp`), which serves tool discovery locally, reads the discovery file and starts Peapod only on the first tool call; the bundled agent guide is [SKILL.md](SKILL.md).
 
 ## Discovery
 
@@ -25,7 +25,7 @@ On startup Peapod:
 }
 ```
 
-The port and token change on every launch. The recommended `Peapod mcp` stdio bridge (below) reads this file at connect time and starts Peapod when needed; direct HTTP clients must also read it at connect time rather than hard-coding the values.
+The port and token change on every launch. The recommended `Peapod mcp` stdio bridge (below) serves startup and tool discovery locally, reads this file when a tool call needs it, and starts Peapod on the first tool call if needed; direct HTTP clients must also read it at connect time rather than hard-coding the values.
 
 To disable the server entirely, set `PEAPOD_MCP_DISABLE=1` before launching.
 
@@ -74,7 +74,7 @@ Give any MCP client that can start a command a stdio server named `peapod` that 
 
 Use the full executable path: `%LOCALAPPDATA%\Programs\Peapod\Peapod.exe` (or the extracted portable `Peapod.exe`) on Windows, `/Applications/Peapod.app/Contents/MacOS/Peapod` on macOS, or `peapod` from the extracted archive/package on Linux.
 
-The `mcp` shim reads `mcp.json` at connect time, starts Peapod when it is not running, forwards newline-delimited JSON-RPC over stdio to Peapod's loopback endpoint, and ends its upstream MCP session when stdin closes. The Peapod window and its running task stay open. The client config stays static even though the HTTP port and token rotate on every launch.
+The `mcp` shim answers `initialize` and `tools/list` locally, so opening an agent session does not launch Peapod. On the first tool call it reads `mcp.json`, starts Peapod if it is not running, connects to its loopback MCP endpoint and forwards the call; when stdin closes it ends its upstream MCP session. The Peapod window and its running task stay open. The client config stays static even though the HTTP port and token rotate on every launch.
 
 Claude Code:
 

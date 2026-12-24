@@ -25,7 +25,7 @@
 
 https://github.com/user-attachments/assets/e6edc0a6-8066-474a-8093-2eeebd25cfa8
 
-Peapod v0.20.0 可於單一視窗開啟 1–10 個頁面（既支援單頁快速檢查，也支援多頁變體對照）。你在**主頁**上點擊、輸入、捲動及送出，其餘頁面會依序即時重播相同操作。把各頁面指向不同語言、網域或環境，就能讓同一條流程在所有版本上同步走一遍，並留下截圖與可回放的腳本。Windows 也支援為每個頁面獨立模擬離線、延遲與頻寬限制。
+Peapod v0.20.1 可於單一視窗開啟 1–10 個頁面（既支援單頁快速檢查，也支援多頁變體對照）。你在**主頁**上點擊、輸入、捲動及送出，其餘頁面會依序即時重播相同操作。把各頁面指向不同語言、網域或環境，就能讓同一條流程在所有版本上同步走一遍，並留下截圖與可回放的腳本。Windows 也支援為每個頁面獨立模擬離線、延遲與頻寬限制。
 
 這是一款以 [MyGo](https://github.com/egoist/mygo) 打造的原生 Go 應用程式，介面採用 [Lobe MyGo](https://github.com/lobehub/lobe-mygo) 元件（Lobe UI 設計語言的原生 Go 實作）。它以單一執行檔提供，直接使用系統 WebView，不內建瀏覽器。
 
@@ -131,7 +131,7 @@ cosign verify-blob SHA256SUMS \
 sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
-來源證明同時涵蓋 `SHA256SUMS` 及其 cosign bundle。若只接受某個特定版本，將正規表示式換成 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.20.0'`。`--ignore-missing`（GNU coreutils）只核對已下載的檔案；macOS 的 `shasum` 不支援此參數，需下載全部資產，或先將 `SHA256SUMS` 中自己檔案的幾行篩出再執行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <檔案> -Algorithm SHA256`（或 `certutil -hashfile <檔案> SHA256`）核對單一檔案的雜湊。
+來源證明同時涵蓋 `SHA256SUMS` 及其 cosign bundle。若只接受某個特定版本，將正規表示式換成 `--certificate-identity 'https://github.com/JiChao99/peapod/.github/workflows/release.yml@refs/tags/v0.20.1'`。`--ignore-missing`（GNU coreutils）只核對已下載的檔案；macOS 的 `shasum` 不支援此參數，需下載全部資產，或先將 `SHA256SUMS` 中自己檔案的幾行篩出再執行 `shasum -a 256 -c`。Windows 上可用 `Get-FileHash <檔案> -Algorithm SHA256`（或 `certutil -hashfile <檔案> SHA256`）核對單一檔案的雜湊。
 
 ## 讓 AI agent 接手操作（MCP）
 
@@ -143,7 +143,7 @@ sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 -c SHA256
 執行 `<Peapod 可執行檔> skill --install` 安裝使用說明（或執行 `<Peapod 可執行檔> skill` 直接印出），接著用 Peapod 的 MCP 工具測試並驗證：<描述要測試或驗證什麼>。
 ```
 
-`mcp` 橋接程式會讀取 `mcp.json` 並在需要時自動啟動 Peapod，所以 Agent 設定裡不需要連接埠或 token。詳細設定、內建 skill 與完整工具說明見 **[docs/mcp.md](docs/mcp.md)**。
+`mcp` 橋接程式會在本機回傳工具清單，只在第一次真正呼叫工具時才啟動 Peapod，所以新開 Agent 工作階段不會直接彈出 Peapod 視窗；Agent 設定裡也不需要連接埠或 token。詳細設定、內建 skill 與完整工具說明見 **[docs/mcp.md](docs/mcp.md)**。
 
 Peapod 啟動後，會在 `127.0.0.1` 的隨機連接埠提供 Streamable-HTTP MCP 端點。每次執行都會產生新的 bearer token，端點與 token 會一起寫入只有目前使用者可讀取的連線資訊檔：
 
@@ -155,7 +155,7 @@ Peapod 啟動後，會在 `127.0.0.1` 的隨機連接埠提供 Streamable-HTTP M
 
 工具：`peapod_status`、`peapod_start`、`peapod_stop`、`peapod_navigate`、`peapod_reload`、`peapod_set_sync`、`peapod_send_operation`、`peapod_replay`、`peapod_screenshot`、`peapod_verify`、`peapod_diagnostics`。
 
-`mcp` 橋接程式會在連線時讀取這份連線資訊檔，並在需要時自動啟動 Peapod，所以連接埠和 token 輪換不會再弄壞 agent 設定。直接使用 Streamable-HTTP 的用戶端也必須在連線時重新讀取 `mcp.json`，不能快取舊值。用戶端設定、完整工具說明、錄製格式與 agent 使用範例見 **[docs/mcp.md](docs/mcp.md)**。設定 `PEAPOD_MCP_DISABLE=1` 可關閉此服務。
+`mcp` 橋接程式會在需要時才讀取這份連線資訊檔，並在第一次呼叫工具時才啟動 Peapod，所以新開 agent 工作階段不會直接彈出 Peapod，連接埠和 token 輪換也不會再弄壞 agent 設定。直接使用 Streamable-HTTP 的用戶端也必須在連線時重新讀取 `mcp.json`，不能快取舊值。用戶端設定、完整工具說明、錄製格式與 agent 使用範例見 **[docs/mcp.md](docs/mcp.md)**。設定 `PEAPOD_MCP_DISABLE=1` 可關閉此服務。
 
 MCP 導覽到 localhost、回環、私網、鏈路本機或 mDNS 位址時，預設只顯示警告，絕不阻擋。`peapod_start`、`peapod_navigate` 與 `peapod_status` 的每頁狀態都會提供 `warnings`；重新導向和跟隨頁面對應 URL 會同步更新警告。可在設定中加入精確主機/IP 免警告清單，只關閉提示、不改變存取權限。Peapod 不會透過解析 DNS 來判斷目標類型。
 
