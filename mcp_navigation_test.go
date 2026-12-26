@@ -201,6 +201,10 @@ func TestMCPNavigationNoticeUsesHostArgument(t *testing.T) {
 	if !strings.Contains(a.notice, "127.0.0.1") || strings.Contains(a.notice, "%!(EXTRA") {
 		t.Fatalf("notice = %q", a.notice)
 	}
+	// Advisory only: it auto-expires as an info toast, not a persistent alert.
+	if a.noticeKind != "info" {
+		t.Fatalf("notice kind = %q, want info", a.noticeKind)
+	}
 }
 
 func TestPageNavigationWarningsTrackFinalURL(t *testing.T) {

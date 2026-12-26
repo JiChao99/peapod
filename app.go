@@ -259,6 +259,11 @@ type app struct {
 	resByPage map[string]map[string][2]float64
 	// professionalMode shows per-page testing controls.
 	professionalMode bool
+	// setupModeSeg and settingsScaleSeg are the stable int bindings for the two
+	// segmented controls. Binding &a.field directly keeps Lobe's shared-
+	// indicator Match identity stable across frames so its slide animates.
+	setupModeSeg     int
+	settingsScaleSeg int
 	advancedOpen     bool
 	helpOpen         map[string]bool
 	// lastStatus/configScroll reset the setup form's scroll to the top whenever
@@ -338,6 +343,18 @@ type app struct {
 	profileDeleteOpen bool
 	profileDeleteName string
 
+	// panelW is the sidebar's current (possibly animating) width in DIPs,
+	// computed by view on the main thread and read by the stage, native page
+	// anchors and stage overlays so every layer stays aligned while the side
+	// bar collapses or expands.
+	panelW float32
+	// sidebarCollapsed is the user's side-bar state. sidebarAutoCollapsed
+	// records that the collapse came from starting a task (rather than a
+	// manual click), so the panel can spring back open when that task ends
+	// without overriding a deliberate collapse.
+	sidebarCollapsed     bool
+	sidebarAutoCollapsed bool
+
 	themeMode string // system | light | dark
 	// captionTheme is the theme last given to the native caption buttons, so
 	// syncCaptionTheme only repaints them when the panel theme changes.
@@ -346,8 +363,10 @@ type app struct {
 	defaults                userSettings
 	mcpNavPolicy            mcpNavigationPolicy // guarded by mu; immutable after replacement
 	settingsOpen            bool
+	settingsSection         int
 	settingsDraft           userSettings
 	settingsErr             string
+	settingsScroll          ui.ScrollState
 	appearanceDirty         bool
 	appearanceRetryAt       time.Time
 	pendingTaskDefaults     bool
