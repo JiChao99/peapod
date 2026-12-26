@@ -81,7 +81,8 @@ It is a native Go app built with [MyGo](https://github.com/egoist/mygo), with it
 - **Per-page JavaScript injection.** Inject a test script at document start on each view. Wait for `DOMContentLoaded` before DOM access, and use `window.peapod.emit(name, payload)` to send bounded events back to `peapod_diagnostics.injectedEvents`.
 
 ### Everyday
-- English, 简体中文, 繁體中文, and 日本語 UI, light, dark or system theme, and UI scaling.
+- English, 简体中文, 繁體中文, and 日本語 UI, light, dark or system theme, UI scaling, and a full-page **Settings** view with live preview for language, theme and zoom.
+- **Collapsible configuration sidebar.** Tuck it away with the title-bar toggle, the left-edge handle or `Ctrl/⌘+B`, or let Peapod auto-collapse it while a task runs (adjustable in **Settings → Workspace**; a manual collapse is remembered across launches). Stage controls such as Stop, batch capture and verification stay in the toolbar, and result notices float at the bottom-left of the stage.
 - Persistent settings and MyGo's signed, native update window are included; see [Install](#install).
 
 ## Install

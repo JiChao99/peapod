@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/ui"
 )
 
 const settingsMaxBytes = 64 << 10
@@ -21,6 +22,8 @@ type userSettings struct {
 	Theme               string `json:"theme"`
 	Scale               string `json:"scale"`
 	AutoUpdate          bool   `json:"autoUpdate"`
+	AutoCollapseSidebar bool   `json:"autoCollapseSidebar"`
+	SidebarCollapsed    bool   `json:"sidebarCollapsed"`
 	DefaultViewMode     string `json:"defaultViewMode"`
 	DefaultShareStorage bool   `json:"defaultShareStorage"`
 	DefaultPrimaryOnly  bool   `json:"defaultPrimaryOnly"`
@@ -32,12 +35,13 @@ type userSettings struct {
 
 func defaultUserSettings() userSettings {
 	return userSettings{
-		Lang:             "zh",
-		Theme:            "system",
-		Scale:            "100",
-		DefaultViewMode:  "desktop",
-		DefaultSyncDelay: "100",
-		MCPWarnPrivate:   true,
+		Lang:                "zh",
+		Theme:               "system",
+		Scale:               "100",
+		AutoCollapseSidebar: true,
+		DefaultViewMode:     "desktop",
+		DefaultSyncDelay:    "100",
+		MCPWarnPrivate:      true,
 	}
 }
 
@@ -59,6 +63,8 @@ func normalizeSettings(s userSettings) userSettings {
 		d.DefaultSyncDelay = s.DefaultSyncDelay
 	}
 	d.AutoUpdate = s.AutoUpdate
+	d.AutoCollapseSidebar = s.AutoCollapseSidebar
+	d.SidebarCollapsed = s.SidebarCollapsed
 	d.DefaultShareStorage = s.DefaultShareStorage
 	d.DefaultPrimaryOnly = s.DefaultPrimaryOnly
 	d.DefaultRecord = s.DefaultRecord
@@ -84,7 +90,8 @@ func readSettingsFrom(path string) (userSettings, error) {
 		return s, err
 	}
 	var presence struct {
-		MCPWarnPrivate *bool `json:"mcpWarnPrivate"`
+		MCPWarnPrivate      *bool `json:"mcpWarnPrivate"`
+		AutoCollapseSidebar *bool `json:"autoCollapseSidebar"`
 	}
 	if err := json.Unmarshal(data, &presence); err != nil {
 		return s, err
@@ -92,6 +99,12 @@ func readSettingsFrom(path string) (userSettings, error) {
 	s.MCPWarnPrivate = defaultUserSettings().MCPWarnPrivate
 	if presence.MCPWarnPrivate != nil {
 		s.MCPWarnPrivate = *presence.MCPWarnPrivate
+	}
+	// Settings written before the collapsible sidebar existed default to
+	// tucking the panel away while a task runs; an explicit false is kept.
+	s.AutoCollapseSidebar = defaultUserSettings().AutoCollapseSidebar
+	if presence.AutoCollapseSidebar != nil {
+		s.AutoCollapseSidebar = *presence.AutoCollapseSidebar
 	}
 	return normalizeSettings(s), nil
 }
@@ -160,6 +173,8 @@ func (a *app) applyUserSettings(s userSettings) {
 	a.langVal.Store(s.Lang)
 	a.themeMode = s.Theme
 	a.scalePct = s.Scale
+	a.sidebarCollapsed = s.SidebarCollapsed
+	a.sidebarAutoCollapsed = false
 	a.applyTaskDefaults(s)
 	a.setMCPNavigationPolicy(s)
 }
@@ -259,7 +274,89 @@ func (a *app) openSettings() {
 	a.settingsDraft.Lang = a.lang
 	a.settingsDraft.Theme = a.themeMode
 	a.settingsDraft.Scale = a.scalePct
+	// SidebarCollapsed mirrors the remembered manual preference in defaults,
+	// never the live auto-collapsed state: an auto-collapsed running task must
+	// not make Settings look dirty or persist a collapse the user never chose.
+	a.settingsSection = 0
+	a.settingsScroll = ui.ScrollState{}
 	a.settingsOpen = true
+}
+
+// persistSidebarState remembers a manual collapse/expand choice across
+// launches. Automatic collapses never touch this: only a deliberate click or
+// shortcut does, and only while the real window is running (view tests have
+// no window and must not write the user's settings file).
+func (a *app) persistSidebarState() {
+	if a.win == nil {
+		return
+	}
+	next := normalizeSettings(a.defaults)
+	next.SidebarCollapsed = a.sidebarCollapsed
+	if next == a.defaults {
+		return
+	}
+	if err := writeSettingsTo(settingsPath(), next); err != nil {
+		a.settingsErr = fmt.Sprintf("%s: %v", a.tr("err.settingsWrite"), err)
+		return
+	}
+	a.defaults = next
+}
+
+// previewSettingsAppearance applies the draft's appearance choices live while
+// the settings page is open, so language, theme and zoom changes are visible
+// at once. Only the appearance fields preview; task defaults, MCP navigation
+// and updates still take effect on Save.
+func (a *app) previewSettingsAppearance() {
+	if !a.settingsOpen {
+		return
+	}
+	if lang := normalizeLang(a.settingsDraft.Lang); lang != "" {
+		a.lang = lang
+	}
+	switch a.settingsDraft.Theme {
+	case "system", "light", "dark":
+		a.themeMode = a.settingsDraft.Theme
+	}
+	switch a.settingsDraft.Scale {
+	case "100", "125", "150":
+		a.scalePct = a.settingsDraft.Scale
+	}
+	a.langVal.Store(a.lang)
+}
+
+// cancelSettings leaves the settings page and rolls the live appearance
+// preview back to the saved values, so Cancel never leaks a theme, language
+// or zoom change the user did not save.
+func (a *app) cancelSettings() {
+	if !a.settingsOpen {
+		return
+	}
+	a.settingsOpen = false
+	a.restoreSavedAppearance()
+}
+
+func (a *app) restoreSavedAppearance() {
+	s := normalizeSettings(a.defaults)
+	a.lang = s.Lang
+	a.langVal.Store(s.Lang)
+	a.themeMode = s.Theme
+	a.scalePct = s.Scale
+}
+
+// resetSettingsDraft restores every settings control to its factory value.
+// Appearance previews on the next frame; nothing is written until Save.
+func (a *app) resetSettingsDraft() {
+	a.settingsDraft = defaultUserSettings()
+	// Sidebar visibility is not a control on this page, so Reset must not
+	// silently change the remembered workspace layout behind the user's back.
+	// Use the persisted manual state, not an automatic run-time collapse.
+	a.settingsDraft.SidebarCollapsed = a.defaults.SidebarCollapsed
+	a.settingsErr = ""
+}
+
+// settingsDirty reports whether the open draft differs from what is saved.
+func (a *app) settingsDirty() bool {
+	return a.settingsDraft != a.defaults
 }
 
 func taskDefaultsChanged(old, next userSettings) bool {
@@ -283,13 +380,17 @@ func (a *app) applyPendingTaskDefaults() {
 	a.pendingTaskDefaultsMode = false
 }
 
+// applyAutoUpdateChecks is updater.SetAutomaticChecks, stubbed by view tests
+// that exercise the settings page without the desktop updater plugin active.
+var applyAutoUpdateChecks = updater.SetAutomaticChecks
+
 func (a *app) saveSettings() {
 	a.saveSettingsTo(settingsPath())
 	if a.settingsErr != "" {
 		return
 	}
 	mygo.App.SetLocale(mygoLocale(a.defaults.Lang))
-	updater.SetAutomaticChecks(a.defaults.AutoUpdate)
+	applyAutoUpdateChecks(a.defaults.AutoUpdate)
 }
 
 func (a *app) syncAutomaticChecksPreference() {

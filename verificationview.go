@@ -78,8 +78,8 @@ func (a *app) startVerification() {
 func (a *app) renderVerificationOverlay(c *ui.Context, tk *theme.Tokens, st appState, barH float32) {
 	winW, winH := c.Size()
 	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Left(panelWidth).Top(barH + toolbarHeight).
-			Width(winW - panelWidth).Height(winH - barH - toolbarHeight).Background(tk.BgLayout)
+		panel := ui.Column(c).Absolute().Left(a.panelW).Top(barH + toolbarHeight).
+			Width(winW - a.panelW).Height(winH - barH - toolbarHeight).Background(tk.BgLayout)
 		panel.TabStop(false).AutoFocus()
 		if panel.OverlayShortcut(0, ui.KeyEscape) {
 			a.toggleVerification()

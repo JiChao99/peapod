@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -18,6 +19,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/field"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/motion"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 )
 
@@ -35,6 +37,17 @@ const (
 	mobileSlotGap  = 4
 )
 
+var (
+	// sidebarResize matches the cabinet easing Lobe's own side panels use, so
+	// tucking the config panel away feels like part of the same system.
+	sidebarResize = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.CubicBezier(0.22, 1, 0.36, 1)}
+	noticeEnter   = ui.ElementTransition{
+		Duration: 200 * time.Millisecond, Ease: motion.EaseOut,
+		Enter: &ui.Motion{Y: 10, Opacity: 0},
+		Exit:  &ui.Motion{Y: 10, Opacity: 0},
+	}
+)
+
 // logoSrc decodes the embedded app icon once, for the panel header mark.
 var logoSrc = sync.OnceValue(func() ui.ImageSource {
 	s, err := ui.DecodeImage(iconSmallPNG)
@@ -48,6 +61,9 @@ var logoSrc = sync.OnceValue(func() ui.ImageSource {
 // the guest pages at their configured resolutions. It runs on the main thread
 // whenever the window needs a frame.
 func (a *app) view(c *ui.Context) {
+	// Appearance choices preview live on the settings page; apply the draft
+	// before the theme, zoom and tokens are resolved for this frame.
+	a.previewSettingsAppearance()
 	switch a.themeMode {
 	case "light":
 		c.SetTheme(theme.Default().Theme(false))
@@ -94,6 +110,7 @@ func (a *app) view(c *ui.Context) {
 		a.syncUI = map[string]*bool{}
 		a.urlDrafts = map[string]*urlDraft{}
 		a.pageDetails = map[string]bool{}
+		a.onTaskStatusChange(a.lastStatus, st.Status)
 		if st.Status == "starting" {
 			a.mu.Lock()
 			a.canvasWidths = map[string]float64{}
@@ -135,52 +152,72 @@ func (a *app) view(c *ui.Context) {
 		}
 	}
 
-	ui.Column(c).Fill().Background(tk.BgLayout).Children(func() {
+	// The root owns the sidebar width animation. panelW is the animated value:
+	// every layer that sits beside the panel (stage, native WebViews, capture
+	// anchors and stage overlays) reads it for this frame, so the stage opens up
+	// smoothly as the panel slides away.
+	root := ui.Column(c).Fill().Background(tk.BgLayout)
+	panelTarget := float32(panelWidth)
+	if a.sidebarCollapsed {
+		panelTarget = 0
+	}
+	panelW := root.AnimateTo("sidebarWidth", panelTarget, sidebarResize)
+	a.panelW = panelW
+
+	root.Children(func() {
 		bar := c.TitleBar()
-		ui.Row(c).Height(bar.Height).Padding(0, bar.Right, 0, 16).Gap(8).AlignItems(ui.Center).
+		padL, padR := float32(8), bar.Right+8
+		if bar.Left > 0 {
+			padL = bar.Left + 8
+		}
+		if bar.Right <= 0 {
+			padR = 12
+		}
+		ui.Row(c).Height(bar.Height).Padding(0, padR, 0, padL).Gap(4).AlignItems(ui.Center).
 			Background(tk.BgContainer).BorderWidth(0, 0, 1, 0).BorderColor(tk.BorderSecondary).DragWindow().Children(func() {
-			if src := logoSrc(); src != nil {
-				ui.Image(c, src).Size(18, 18)
+			if a.settingsOpen {
+				a.titleBarSettings(c, tk)
 			} else {
-				ui.Icon(c, lucide.Pyramid()).FontSize(16).TextColor(tk.Primary)
+				a.titleBarWorkspace(c, tk)
 			}
-			ui.Text(c, "Peapod").FontSize(13).Bold().TextColor(tk.TextHeading)
-			ui.Row(c).Grow(1)
-			a.mcpIndicator(c, tk)
-			a.iconButton(c, tk, lucide.Settings2(), a.tr("ui.settings"), func() { a.openSettings() })
-			field.Select(c, &a.themeMode, field.SelectProps{
-				Options: []field.SelectOption{
-					{Value: "system", Label: a.tr("ui.theme.system"), Icon: lucide.SunMoon()},
-					{Value: "light", Label: a.tr("ui.theme.light"), Icon: lucide.Sun()},
-					{Value: "dark", Label: a.tr("ui.theme.dark"), Icon: lucide.Moon()},
-				},
-				Variant: field.InputOutlined,
-			}).Width(140).Tooltip(a.tr("ui.theme"))
-			field.Select(c, &a.scalePct, field.SelectProps{
-				Options: []field.SelectOption{
-					{Value: "100", Label: "100%"},
-					{Value: "125", Label: "125%"},
-					{Value: "150", Label: "150%"},
-				},
-				Variant: field.InputOutlined,
-			}).Width(100).Tooltip(a.tr("ui.scale"))
-			field.Select(c, &a.lang, field.SelectProps{
-				Options: languageSelectOptions(),
-				Variant: field.InputOutlined,
-			}).Width(140)
 		})
-		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
+		// Keep the settings page over the workspace while the workspace stays
+		// built (so running pages and captures are undisturbed), but make the
+		// covered workspace inert and hidden from assistive technology. Tab,
+		// clicks and screen readers then reach only the title bar and Settings.
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).
+			IgnoreInput(a.settingsOpen).AccessHidden(a.settingsOpen).Children(func() {
+			// Native pages stay placed even while the panel is tucked away, so
+			// batch captures and recording keep working in the collapsed layout.
 			a.renderCaptureAnchors(c, st)
-			a.renderPanel(c, tk, st)
+			if panelW > 0.5 {
+				// The panel keeps its full 400 DIP layout and is clipped as the
+				// outer row narrows, so labels never reflow mid-animation.
+				ui.Row(c).Width(panelW).Shrink(0).AlignSelf(ui.Stretch).AlignItems(ui.Stretch).Clip().Children(func() {
+					a.renderPanel(c, tk, st)
+				})
+			}
 			a.renderStage(c, tk, st)
 		})
 	})
+
+	// Settings is a first-class in-window page rather than a modal: it covers
+	// the workspace below the shared title bar while the stage stays built
+	// underneath, so a running task keeps its pages alive.
+	a.renderSettings(c, tk)
+	a.renderNoticeToast(c, tk, st)
+	// Only offer the reveal handle once the panel has actually finished
+	// sliding away; showing it at Left(0) mid-animation would paint it over the
+	// closing panel itself. Stage overlays have their own layout flush to the
+	// edge, so the handle steps aside there instead of covering their content.
+	if a.sidebarCollapsed && !a.settingsOpen && !a.stageOverlayOpen() && a.panelW < 0.5 {
+		a.renderSidebarReveal(c, tk)
+	}
 
 	a.renderStopConfirm(c, tk)
 	a.renderReplayConfirm(c, tk)
 	a.renderProfileOverwrite(c, tk)
 	a.renderProfileDelete(c, tk)
-	a.renderSettings(c, tk)
 	a.renderRecLightbox(c, tk)
 
 	// The recordings overlay's Esc lives on its panel subtree; when focus sits
@@ -189,6 +226,9 @@ func (a *app) view(c *ui.Context) {
 	// suspend window shortcuts while they show, so an open confirm wins.
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
 		switch {
+		case a.settingsOpen:
+			a.cancelSettings()
+			a.invalidate()
 		case a.recView.open && a.recView.lightbox == nil:
 			a.toggleRecordings()
 		case a.verifyView.open:
@@ -206,9 +246,27 @@ func (a *app) view(c *ui.Context) {
 		}
 	})
 
+	// Cmd/Ctrl+B tucks the config panel away and back, matching the toggle in
+	// the title bar.
+	c.OnWindowShortcut(ui.Cmd, ui.KeyB, func() {
+		if !a.settingsOpen {
+			a.toggleSidebar()
+		}
+	})
+
+	// Cmd/Ctrl+S saves the open settings page when there is something to save.
+	c.OnWindowShortcut(ui.Cmd, ui.KeyS, func() {
+		if a.settingsOpen && a.settingsDirty() {
+			a.saveSettings()
+		}
+	})
+
 	// Cmd/Ctrl+Enter drives the footer's primary action, so a run can be
 	// started and stopped without reaching for the mouse.
 	c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, func() {
+		if a.settingsOpen {
+			return
+		}
 		switch a.snapshot().Status {
 		case "idle":
 			a.startTask()
@@ -220,10 +278,132 @@ func (a *app) view(c *ui.Context) {
 		}
 	})
 
-	// Publish the language the Select may have just changed so off-thread
-	// readers (MCP, cleanup, screenshots) see it without racing the binding.
+	// Publish the language the settings page may have just changed so
+	// off-thread readers (MCP, cleanup, screenshots) see it without racing
+	// the binding. While settings is open its draft owns appearance, so the
+	// workspace must not autosave the preview as if it were a titlebar change.
 	a.langVal.Store(a.lang)
-	a.persistAppearanceChanges()
+	if !a.settingsOpen {
+		a.persistAppearanceChanges()
+	}
+}
+
+// toggleSidebar collapses or expands the configuration panel. A manual toggle
+// takes ownership of the state, so finishing a task no longer auto-expands it.
+func (a *app) toggleSidebar() {
+	a.sidebarCollapsed = !a.sidebarCollapsed
+	a.sidebarAutoCollapsed = false
+	a.persistSidebarState()
+	a.invalidate()
+}
+
+// modalOpen reports whether a root confirmation dialog is covering the
+// workspace. Floating notices and the collapsed-panel handle step aside so
+// the confirmation owns the user's attention and the backdrop can dim cleanly.
+func (a *app) modalOpen() bool {
+	return a.confirmStop || a.replayConfirmOpen || a.profileOverwriteOpen || a.profileDeleteOpen || a.recView.deleteOpen
+}
+
+// stageOverlayOpen reports whether one of the stage's full-region views
+// (recordings, verification, flow, evidence, page diff) is covering the stage.
+func (a *app) stageOverlayOpen() bool {
+	return a.recView.open || a.verifyView.open || a.flowView.open || a.evidenceView.open || a.diffView.open
+}
+
+// onTaskStatusChange tucks the configuration panel away when a task starts
+// (unless the user turned that off) and brings it back when the task ends, but
+// only if the collapse was automatic: a manual collapse is always respected.
+func (a *app) onTaskStatusChange(prev, next string) {
+	active := func(s string) bool { return s == "starting" || s == "running" || s == "stopping" }
+	if !active(prev) && (next == "starting" || next == "running") {
+		if a.defaults.AutoCollapseSidebar && !a.sidebarCollapsed {
+			a.sidebarCollapsed = true
+			a.sidebarAutoCollapsed = true
+		}
+	}
+	if (next == "idle" || next == "cleanup-error") && a.sidebarAutoCollapsed {
+		a.sidebarCollapsed = false
+		a.sidebarAutoCollapsed = false
+	}
+}
+
+// titleBarWorkspace builds the left side of the shared title bar on the
+// workspace: the side-panel toggle followed by the app mark.
+func (a *app) titleBarWorkspace(c *ui.Context, tk *theme.Tokens) {
+	icon, label := lucide.PanelLeftClose(), a.tr("ui.sidebar.collapseHint", primaryModifier())
+	if a.sidebarCollapsed {
+		icon, label = lucide.PanelLeftOpen(), a.tr("ui.sidebar.expandHint", primaryModifier())
+	}
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Size(36, 36).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextSecondary)
+	if a.sidebarCollapsed {
+		b.Background(tk.PrimaryFillTertiary).TextColor(tk.Primary)
+	} else if b.Hovered() {
+		b.Background(tk.FillTertiary).TextColor(tk.Text)
+	}
+	b.Children(func() { ui.Icon(c, icon).FontSize(17) })
+	if b.Clicked() {
+		a.toggleSidebar()
+	}
+	a.brandMark(c, tk)
+	ui.Row(c).Grow(1)
+	a.mcpIndicator(c, tk)
+	a.titleBarSettingsButton(c, tk)
+}
+
+// titleBarSettings builds the title bar while the settings page is open: a
+// clear way back plus the same brand lockup, so settings reads as a view of
+// the app rather than a separate dialog.
+func (a *app) titleBarSettings(c *ui.Context, tk *theme.Tokens) {
+	label := a.tr("ui.settings.back")
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Height(34).PaddingX(8).Gap(6).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextSecondary)
+	if b.Hovered() {
+		b.Background(tk.FillTertiary).TextColor(tk.Text)
+	}
+	b.Children(func() {
+		ui.Icon(c, lucide.ArrowLeft()).FontSize(16)
+		ui.Text(c, label).FontSize(13).FontWeight(500)
+	})
+	if b.Clicked() {
+		a.cancelSettings()
+		a.invalidate()
+	}
+	a.brandMark(c, tk)
+	ui.Box(c).Width(1).Height(18).Background(tk.BorderSecondary).Margin(6, 0, 0, 0)
+	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, lucide.Settings2()).FontSize(15).TextColor(tk.Primary)
+		ui.Text(c, a.tr("ui.settings")).FontSize(13).FontWeight(600).TextColor(tk.TextHeading)
+	})
+	ui.Row(c).Grow(1)
+}
+
+// brandMark is the app icon and wordmark shared by both title-bar states.
+func (a *app) brandMark(c *ui.Context, tk *theme.Tokens) {
+	if src := logoSrc(); src != nil {
+		ui.Image(c, src).Size(18, 18)
+	} else {
+		ui.Icon(c, lucide.Pyramid()).FontSize(16).TextColor(tk.Primary)
+	}
+	ui.Text(c, "Peapod").FontSize(13).Bold().TextColor(tk.TextHeading)
+}
+
+// titleBarSettingsButton is the calm, labelled entry to the settings page.
+func (a *app) titleBarSettingsButton(c *ui.Context, tk *theme.Tokens) {
+	label := a.tr("ui.settings")
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Height(34).PaddingX(10).Gap(6).Center().
+		Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextSecondary)
+	if b.Hovered() {
+		b.Background(tk.FillTertiary).TextColor(tk.Text)
+	}
+	b.Children(func() {
+		ui.Icon(c, lucide.Settings2()).FontSize(15)
+		ui.Text(c, label).FontSize(13).FontWeight(500)
+	})
+	if b.Clicked() {
+		a.openSettings()
+		a.invalidate()
+	}
 }
 
 // syncCaptionTheme draws the native minimize, maximize and close buttons for
@@ -288,11 +468,32 @@ func (a *app) renderPanel(c *ui.Context, tk *theme.Tokens, st appState) {
 		a.syncCanvasViewport(c)
 		a.ensureCanvasLayout(a.liveCanvasPages())
 	}
-	ui.Column(c).Width(panelWidth).Background(tk.BgContainer).Children(func() {
+	ui.Column(c).Width(panelWidth).AlignSelf(ui.Stretch).Background(tk.BgContainer).
+		BorderWidth(0, 1, 0, 0).BorderColor(tk.BorderSecondary).Children(func() {
+		// Context header: names the panel and gives the collapse control a
+		// second, local home beside the global title-bar toggle.
+		ui.Row(c).Height(42).Padding(4, 12, 2, 18).Gap(8).AlignItems(ui.Center).Children(func() {
+			icon, label := lucide.SlidersHorizontal(), a.tr("ui.panel.config")
+			if st.Status == "running" || st.Status == "stopping" || st.Status == "starting" {
+				icon, label = lucide.Gauge(), a.tr("ui.panel.runtime")
+			}
+			ui.Icon(c, icon).FontSize(14).TextColor(tk.TextTertiary).Shrink(0)
+			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(tk.TextSecondary).Grow(1).SingleLine()
+			btn := ui.ButtonBase(c).Label(a.tr("ui.sidebar.collapseHint", primaryModifier())).
+				Tooltip(a.tr("ui.sidebar.collapseHint", primaryModifier())).
+				Size(28, 28).Center().Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
+			if btn.Hovered() {
+				btn.Background(tk.FillTertiary).TextColor(tk.Text)
+			}
+			btn.Children(func() { ui.Icon(c, lucide.PanelLeftClose()).FontSize(15) })
+			if btn.Clicked() {
+				a.toggleSidebar()
+			}
+		})
 		// A sync failure stays pinned above the scrolling content: the recovery
 		// actions must stay reachable no matter how far the page list is scrolled.
 		if (st.Status == "running" || st.Status == "stopping") && len(st.Errors) > 0 {
-			ui.Column(c).Padding(12, 20, 0, 20).Children(func() {
+			ui.Column(c).Padding(10, 20, 0, 20).Children(func() {
 				a.renderSyncErrorBar(c, tk, st)
 			})
 		}
@@ -301,12 +502,12 @@ func (a *app) renderPanel(c *ui.Context, tk *theme.Tokens, st appState) {
 		// Only a running task can repair its pages; during stopping the pinned
 		// warning would offer an action realignPage refuses anyway.
 		if st.Status == "running" && divergedCount(st) > 0 {
-			ui.Column(c).Padding(12, 20, 8, 20).Children(func() {
+			ui.Column(c).Padding(10, 20, 6, 20).Children(func() {
 				a.renderConsistencyWarn(c, tk, st)
 			})
 		}
 		layout.ScrollArea(c, layout.ScrollAreaProps{Direction: layout.Vertical, Fade: true, State: &a.configScroll}, func() {
-			ui.Column(c).Padding(16, 20, 20, 20).Gap(18).AlignItems(ui.Stretch).AlignSelf(ui.Stretch).Children(func() {
+			ui.Column(c).Padding(10, 20, 20, 20).Gap(18).AlignItems(ui.Stretch).AlignSelf(ui.Stretch).Children(func() {
 				if st.Status == "running" || st.Status == "stopping" {
 					a.runtimeBody(c, tk, st)
 					return
@@ -327,8 +528,7 @@ func (a *app) renderPanel(c *ui.Context, tk *theme.Tokens, st appState) {
 			})
 		}).Grow(1)
 
-		ui.Column(c).Padding(14, 20, 20, 20).Gap(10).AlignItems(ui.Stretch).Children(func() {
-			a.renderNotice(c, tk, st)
+		ui.Column(c).Padding(14, 20, 18, 20).Gap(10).AlignItems(ui.Stretch).Children(func() {
 			if st.Message != "" {
 				ui.Text(c, st.Message).FontSize(12).TextColor(tk.Error).Wrap()
 			}
@@ -375,68 +575,110 @@ func (a *app) renderSyncErrorBar(c *ui.Context, tk *theme.Tokens, st appState) {
 	})
 }
 
-// renderNotice tiers the footer notice by severity (error/warning/success/info)
-// so a validation failure, a partial result and a success no longer share one
-// gray line. The text wraps so a long artifact path stays readable. Keyed
-// notices are re-localized here, so switching the language retranslates a
-// notice that is still showing instead of leaving the old text frozen.
-func (a *app) renderNotice(c *ui.Context, tk *theme.Tokens, st appState) {
-	text := st.Notice
-	if st.NoticeKey != "" {
-		text = a.tr(st.NoticeKey, st.NoticeArgs...)
-	}
-	if text == "" {
+// renderNoticeToast floats transient results at the bottom-left of the stage,
+// independent of the side panel, tiered by severity (error/warning/success/info)
+// so a validation failure, a partial result and a success never share one gray
+// line. Notices stay visible when the panel is tucked away, never push the
+// primary action off-screen, and fade away when dismissed. Keyed notices are
+// re-localized here, so switching language retranslates a notice that is still
+// showing instead of leaving the old text frozen.
+func (a *app) renderNoticeToast(c *ui.Context, tk *theme.Tokens, st appState) {
+	if a.settingsOpen || a.modalOpen() {
 		return
 	}
-	accent, icon := tk.Info, lucide.Info()
-	switch st.NoticeKind {
-	case "error":
-		accent, icon = tk.Error, lucide.CircleX()
-	case "warning":
-		accent, icon = tk.Warning, lucide.TriangleAlert()
-	case "success":
-		accent, icon = tk.Success, lucide.CircleCheck()
-	}
-	// Keep long artifact paths in the tooltip and the footer compact: the Open
-	// button already carries the full path, and a wrapped 5-line absolute path
-	// otherwise pushes the primary action off-screen.
-	display := text
-	if st.NoticePath != "" {
-		if base := filepath.Base(st.NoticePath); base != "" && base != "." && base != string(filepath.Separator) {
-			if shortened := strings.ReplaceAll(text, st.NoticePath, base); shortened != text {
-				display = shortened
+	ui.Overlay(c, func() {
+		frame := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
+			Justify(ui.End).AlignItems(ui.Start).Padding(0, 16, 16, a.panelW+16)
+		frame.Children(func() {
+			text := st.Notice
+			if st.NoticeKey != "" {
+				text = a.tr(st.NoticeKey, st.NoticeArgs...)
 			}
-		}
-	}
-	ui.Row(c).Gap(8).AlignItems(ui.Start).AlignSelf(ui.Stretch).Padding(10, 12).
-		Radius(tk.BorderRadius).Background(theme.Mix(tk.BgContainer, accent, 0.08)).Children(func() {
-		ui.Row(c).Height(18).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Icon(c, icon).FontSize(15).TextColor(accent)
+			if text == "" {
+				return
+			}
+			accent, icon, role := tk.Info, lucide.Info(), ui.RoleStatus
+			switch st.NoticeKind {
+			case "error":
+				accent, icon, role = tk.Error, lucide.CircleX(), ui.RoleAlert
+			case "warning":
+				accent, icon, role = tk.Warning, lucide.TriangleAlert(), ui.RoleAlert
+			case "success":
+				accent, icon = tk.Success, lucide.CircleCheck()
+			}
+			// Keep long artifact paths in the tooltip and the toast compact: the
+			// Open button already carries the full path.
+			shown := text
+			if st.NoticePath != "" {
+				if base := filepath.Base(st.NoticePath); base != "" && base != "." && base != string(filepath.Separator) {
+					if shortened := strings.ReplaceAll(text, st.NoticePath, base); shortened != text {
+						shown = shortened
+					}
+				}
+			}
+			winW, _ := c.Size()
+			// Clamp to the actual room beside the panel so the card can never
+			// poke past the window edge at high UI zoom and the minimum size.
+			maxW := min(float32(560), max(float32(0), winW-a.panelW-32))
+			card := ui.Row(c).Key("notice-toast").Transition(noticeEnter).Role(role).Gap(10).AlignItems(ui.Center).
+				Padding(10, 12).Radius(tk.BorderRadiusLG).MaxWidth(maxW).
+				Background(tk.BgElevated).Border(1, tk.BorderSecondary)
+			tk.Elevate(card, theme.BoxShadowSecondary)
+			card.Children(func() {
+				ui.Box(c).Size(28, 28).Shrink(0).Center().Radius(14).
+					Background(theme.Mix(tk.BgContainer, accent, 0.14)).Children(func() {
+					ui.Icon(c, icon).FontSize(15).TextColor(accent)
+				})
+				body := ui.Text(c, shown).FontSize(13).TextColor(tk.Text).Wrap().Grow(1).MinWidth(0)
+				if shown != text {
+					body.Tooltip(text)
+				}
+				if st.NoticePath != "" {
+					label := a.tr("ui.openReport")
+					if st.NoticePathIsDir {
+						label = a.tr("ui.openFolder")
+					}
+					if action.Button(c, label, action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
+						c.OpenURL(fileURL(st.NoticePath))
+					}
+				}
+				close := ui.ButtonBase(c).Label(a.tr("ui.dismiss")).Tooltip(a.tr("ui.dismiss")).Size(24, 24).Center().
+					Shrink(0).Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
+				if close.Hovered() {
+					close.TextColor(tk.Text).Background(tk.FillTertiary)
+				}
+				close.Children(func() { ui.Icon(c, lucide.X()).FontSize(13) })
+				if close.Clicked() {
+					a.dismissNotice()
+				}
+			})
 		})
-		body := ui.Text(c, display).FontSize(12).TextColor(tk.Text).Wrap().Grow(1).MinWidth(0)
-		if display != text {
-			body.Tooltip(text)
+	})
+}
+
+// renderSidebarReveal hangs a slim handle on the left edge of the stage while
+// the side panel is collapsed, so the hidden panel is always one obvious click
+// away even when the pointer never travels up to the title bar.
+func (a *app) renderSidebarReveal(c *ui.Context, tk *theme.Tokens) {
+	if a.modalOpen() {
+		return
+	}
+	ui.Overlay(c, func() {
+		label := a.tr("ui.sidebar.expandHint", primaryModifier())
+		// A wider, elevated tab with a 16 DIP glyph reads as an intentional
+		// handle on the black stage instead of a stray edge fragment.
+		b := ui.ButtonBase(c).Label(label).Tooltip(label).Absolute().Left(0).TopPercent(50).
+			TranslatePercent(0, -50).Width(24).Height(72).ZIndex(40).Center().
+			Radius(0, tk.BorderRadiusLG, tk.BorderRadiusLG, 0).Background(tk.BgElevated).
+			BorderWidth(1, 1, 1, 0).BorderColor(tk.Border).Cursor(ui.CursorPointer).TextColor(tk.TextSecondary)
+		tk.Elevate(b, theme.BoxShadowSecondary)
+		if b.Hovered() {
+			b.Background(tk.BgElevated).TextColor(tk.Primary).BorderColor(tk.Primary)
 		}
-		if st.NoticePath != "" {
-			label := a.tr("ui.openReport")
-			if st.NoticePathIsDir {
-				label = a.tr("ui.openFolder")
-			}
-			if action.Button(c, label, action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
-				c.OpenURL(fileURL(st.NoticePath))
-			}
+		b.Children(func() { ui.Icon(c, lucide.PanelLeftOpen()).FontSize(16) })
+		if b.Clicked() {
+			a.toggleSidebar()
 		}
-		ui.Row(c).Height(18).AlignItems(ui.Center).Shrink(0).Children(func() {
-			close := ui.ButtonBase(c).Label(a.tr("ui.dismiss")).Tooltip(a.tr("ui.dismiss")).Size(20, 20).Center().
-				Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
-			if close.Hovered() {
-				close.TextColor(tk.Text).Background(tk.FillTertiary)
-			}
-			close.Children(func() { ui.Icon(c, lucide.X()).FontSize(13) })
-			if close.Clicked() {
-				a.dismissNotice()
-			}
-		})
 	})
 }
 
@@ -730,28 +972,35 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 		a.helpText(c, tk, "profiles", "ui.profiles.help")
 	}
 	ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
-		a.profileSelect(c, tk)
-		if a.profileSel != a.profileShownSel {
-			a.profileShownSel = a.profileSel
-			if !a.profileNameDirty {
-				a.profileName = a.profileSel
-				a.profileNameAuto = a.profileSel
-			}
-		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			load := action.Button(c, a.tr("ui.profiles.load"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).
-				Grow(1).Disabled(a.profileSel == "")
-			if load.Clicked() {
-				a.loadProfileIntoForm()
-			}
-			a.iconButton(c, tk, lucide.Trash2(), a.tr("ui.profiles.remove"), func() {
-				if a.profileSel == "" {
-					return
+		// Profile picking/loading only appears once something is saved. With no
+		// profiles yet, the block stays one compact “name it and save” row so
+		// the page URL fields stay in view above the fold.
+		if len(a.profiles) > 0 {
+			a.profileSelect(c, tk)
+			if a.profileSel != a.profileShownSel {
+				a.profileShownSel = a.profileSel
+				if !a.profileNameDirty {
+					a.profileName = a.profileSel
+					a.profileNameAuto = a.profileSel
 				}
-				a.profileDeleteName = a.profileSel
-				a.profileDeleteOpen = true
-			}, a.profileSel == "")
-		})
+			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				load := action.Button(c, a.tr("ui.profiles.load"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).
+					Grow(1).Disabled(a.profileSel == "")
+				if load.Clicked() {
+					a.loadProfileIntoForm()
+				}
+				a.iconButton(c, tk, lucide.Trash2(), a.tr("ui.profiles.remove"), func() {
+					if a.profileSel == "" {
+						return
+					}
+					a.profileDeleteName = a.profileSel
+					a.profileDeleteOpen = true
+				}, a.profileSel == "")
+			})
+		} else if a.profileSel != "" {
+			a.profileSel, a.profileShownSel = "", ""
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
 				field.Input(c, &a.profileName, field.InputProps{Placeholder: a.tr("ui.profiles.placeholder"), Variant: field.InputFilled}).Label(a.tr("ui.profiles"))
@@ -766,29 +1015,24 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 	})
 
 	modeHelp := false
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		a.fieldLabel(c, tk, a.tr("ui.mode"))
-		modeHelp = a.helpButton(c, tk, "setup.mode", "ui.mode.help")
-		ui.Row(c).Grow(1)
-		if a.professionalMode {
-			if action.Button(c, a.tr("ui.mode.simple"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
-				a.professionalMode = false
-			}
-			if action.Button(c, a.tr("ui.mode.professional"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Clicked() {
-				a.professionalMode = true
-			}
-		} else {
-			if action.Button(c, a.tr("ui.mode.simple"), action.ButtonProps{Variant: action.Primary, Size: theme.Small}).Clicked() {
-				a.professionalMode = false
-			}
-			if action.Button(c, a.tr("ui.mode.professional"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
-				a.professionalMode = true
-			}
+	if a.professionalMode {
+		a.setupModeSeg = 1
+	} else {
+		a.setupModeSeg = 0
+	}
+	ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			a.fieldLabel(c, tk, a.tr("ui.mode"))
+			modeHelp = a.helpButton(c, tk, "setup.mode", "ui.mode.help")
+			ui.Row(c).Grow(1)
+			action.Segmented(c, &a.setupModeSeg, []string{a.tr("ui.mode.simple"), a.tr("ui.mode.professional")},
+				action.SegmentedProps{Variant: action.SegmentedFilled, Size: theme.Small}).Label(a.tr("ui.mode"))
+		})
+		if modeHelp {
+			a.helpText(c, tk, "setup.mode", "ui.mode.help")
 		}
 	})
-	if modeHelp {
-		a.helpText(c, tk, "setup.mode", "ui.mode.help")
-	}
+	a.professionalMode = a.setupModeSeg == 1
 
 	viewHelp := false
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -829,7 +1073,29 @@ func (a *app) setupBody(c *ui.Context, tk *theme.Tokens, st appState) {
 				a.iconButton(c, tk, lucide.Plus(), a.tr("ui.addPage"), func() { a.pendingAdd = true })
 			}
 			if !a.templateMode() && len(a.configs) < 10 {
-				a.iconButton(c, tk, lucide.ListPlus(), a.tr("ui.bulk"), func() { a.bulkOpen = !a.bulkOpen })
+				// A labelled Bulk add button matches the onboarding copy that
+				// tells people to click 「批量添加」; the plain plus stays compact
+				// for adding a single extra page.
+				bulkLabel := a.tr("ui.bulk")
+				bulkBg := ui.Transparent
+				if a.bulkOpen {
+					bulkBg = tk.PrimaryFillTertiary
+				}
+				bulk := ui.ButtonBase(c).Label(bulkLabel).Tooltip(bulkLabel).Height(28).PaddingX(8).Gap(5).
+					Center().Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextSecondary).
+					Background(bulkBg)
+				if a.bulkOpen {
+					bulk.TextColor(tk.Primary)
+				} else if bulk.Hovered() {
+					bulk.Background(tk.FillTertiary).TextColor(tk.Text)
+				}
+				bulk.Children(func() {
+					ui.Icon(c, lucide.ListPlus()).FontSize(14)
+					ui.Text(c, bulkLabel).FontSize(12).FontWeight(500).SingleLine()
+				})
+				if bulk.Clicked() {
+					a.bulkOpen = !a.bulkOpen
+				}
 			}
 		})
 		if pagesHelp {
@@ -1680,7 +1946,7 @@ func (a *app) liveCanvasPagesLocked() []*pageRecord {
 func (a *app) syncCanvasViewport(c *ui.Context) {
 	winW, winH := c.Size()
 	barH := c.TitleBar().Height
-	a.canvasViewW = float64(max(winW-panelWidth-2*stagePadding, 1))
+	a.canvasViewW = float64(max(winW-a.panelW-2*stagePadding, 1))
 	a.canvasViewH = float64(max(winH-barH-toolbarHeight-2*stagePadding, 1))
 }
 
@@ -2019,6 +2285,23 @@ func (a *app) renderStage(c *ui.Context, tk *theme.Tokens, st appState) {
 				a.iconButton(c, tk, lucide.RefreshCw(), a.tr("ui.reload"), func() { a.reloadPage(st.ActiveID) },
 					overlayOpen || (st.PrimaryOnly && activeRec != nil && !activeRec.isPrimary))
 			}
+			// With the side panel tucked away the footer's primary action is
+			// hidden, so the toolbar carries a compact Stop / Cancel control.
+			// Switch halfway through the slide so neither state briefly shows a
+			// duplicate or leaves the user without either control.
+			if a.panelW < panelWidth*0.35 {
+				switch st.Status {
+				case "running":
+					a.toolbarDangerButton(c, tk, a.tr("ui.stop"), func() {
+						a.confirmStop = true
+						a.invalidate()
+					})
+				case "starting":
+					if action.Button(c, a.tr("ui.cancel"), action.ButtonProps{Variant: action.Default, Size: theme.Small}).Clicked() {
+						a.cancelStart()
+					}
+				}
+			}
 		})
 
 		if st.Status == "starting" {
@@ -2067,8 +2350,11 @@ func (a *app) renderCaptureAnchors(c *ui.Context, st appState) {
 	zoom := float64(c.Zoom())
 	ui.Box(c).Width(0).Height(0).Shrink(0).Children(func() {
 		for _, p := range pages {
+			if p.view == nil {
+				continue
+			}
 			nativeW, nativeH, _, _ := pageViewTransform(p, 1, 1)
-			ui.Box(c).Absolute().Left(panelWidth + stagePadding).Top(toolbarHeight + stagePadding).
+			ui.Box(c).Absolute().Left(a.panelW + stagePadding).Top(toolbarHeight + stagePadding).
 				Width(nativeW).Height(nativeH).Invisible().Children(func() {
 				ui.WebView(c, p.view).Absolute().Left(0).Top(0).Width(nativeW).Height(nativeH)
 			})
@@ -2084,7 +2370,7 @@ func (a *app) renderStartingStage(c *ui.Context, tk *theme.Tokens) {
 	_, pct := a.countdownProgress()
 	winW, winH := c.Size()
 	barH := c.TitleBar().Height
-	regionW := max(winW-panelWidth-2*stagePadding, 1)
+	regionW := max(winW-a.panelW-2*stagePadding, 1)
 	regionH := max(winH-barH-toolbarHeight-2*stagePadding, 1)
 	tw, th := float32(a.resW), float32(a.resH)
 	if tw < 1 {
@@ -2123,6 +2409,13 @@ func (a *app) renderStageGuide(c *ui.Context, tk *theme.Tokens) {
 			if a.stageStopped {
 				ui.Text(c, a.tr("ui.stage.stopped")).FontSize(12).TextColor(tk.Warning).TextAlign(ui.Center).Wrap()
 			}
+			if a.sidebarCollapsed {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(5, 10).Radius(tk.BorderRadius).Margin(4, 0, 0, 0).
+					Background(tk.BgContainerSecondary).Border(1, tk.BorderSecondary).Children(func() {
+					ui.Icon(c, lucide.PanelLeftOpen()).FontSize(13).TextColor(tk.TextTertiary).Shrink(0)
+					ui.Text(c, a.tr("ui.stage.sidebarHidden")).FontSize(12).TextColor(tk.TextTertiary).Wrap()
+				})
+			}
 		})
 		ui.Column(c).Gap(9).AlignSelf(ui.Stretch).Children(func() {
 			steps := []struct {
@@ -2147,7 +2440,7 @@ func (a *app) renderStageGuide(c *ui.Context, tk *theme.Tokens) {
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Icon(c, lucide.Zap()).FontSize(13).TextColor(tk.TextTertiary)
-			ui.Text(c, a.tr("ui.onboarding.shortcut")).FontSize(12).TextColor(tk.TextTertiary)
+			ui.Text(c, a.tr("ui.onboarding.shortcut", primaryModifier())).FontSize(12).TextColor(tk.TextTertiary)
 		})
 	})
 }
@@ -2160,7 +2453,7 @@ func (a *app) renderDesktopStage(c *ui.Context, tk *theme.Tokens, st appState, a
 			return
 		}
 		winW, winH := c.Size()
-		regionW := winW - panelWidth - 2*stagePadding
+		regionW := winW - a.panelW - 2*stagePadding
 		regionH := winH - barH - toolbarHeight - 2*stagePadding
 		if regionW < 1 {
 			regionW = 1
@@ -2230,8 +2523,8 @@ func (a *app) renderRecordingsOverlay(c *ui.Context, tk *theme.Tokens, barH floa
 	}
 	winW, winH := c.Size()
 	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Left(panelWidth).Top(barH + toolbarHeight).
-			Width(winW - panelWidth).Height(winH - barH - toolbarHeight).
+		panel := ui.Column(c).Absolute().Left(a.panelW).Top(barH + toolbarHeight).
+			Width(winW - a.panelW).Height(winH - barH - toolbarHeight).
 			Background(tk.BgLayout)
 		// Reclaim native focus on open so Esc works even if a guest page held it.
 		panel.TabStop(false).AutoFocus()
@@ -2249,7 +2542,7 @@ func (a *app) renderFreeStage(c *ui.Context, tk *theme.Tokens, pages []*pageReco
 	a.syncCanvasViewport(c)
 	a.ensureCanvasLayout(pages)
 	winW, winH := c.Size()
-	regionW := max(winW-panelWidth-2*stagePadding, 1)
+	regionW := max(winW-a.panelW-2*stagePadding, 1)
 	regionH := max(winH-barH-toolbarHeight-2*stagePadding, 1)
 	type placedPage struct {
 		p          *pageRecord
@@ -2376,7 +2669,7 @@ func (a *app) renderMobileStage(c *ui.Context, tk *theme.Tokens, pages []*pageRe
 	if showHint {
 		hintSpace = hintH + stagePadding
 	}
-	regionW := winW - panelWidth - 2*stagePadding
+	regionW := winW - a.panelW - 2*stagePadding
 	regionH := winH - barH - toolbarHeight - 2*stagePadding - hintSpace
 	if regionW < 1 {
 		regionW = 1
@@ -2550,6 +2843,24 @@ func (a *app) dangerButton(c *ui.Context, tk *theme.Tokens, label string, onClic
 	}
 }
 
+// toolbarDangerButton is the compact destructive action shown in the stage
+// toolbar while the side panel is collapsed during a run.
+func (a *app) toolbarDangerButton(c *ui.Context, tk *theme.Tokens, label string, onClick func()) {
+	b := ui.ButtonBase(c).Label(label).Tooltip(label).Height(32).PaddingX(10).Gap(6).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Background(tk.ErrorFillTertiary).Border(1, tk.Error).
+		TextColor(tk.Error).Cursor(ui.CursorPointer).Shrink(0)
+	if b.Hovered() {
+		b.Background(theme.Mix(tk.ErrorFillTertiary, tk.Error, 0.18))
+	}
+	b.Children(func() {
+		ui.Icon(c, lucide.Square()).FontSize(12).TextColor(tk.Error)
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tk.Error).SingleLine()
+	})
+	if b.Clicked() {
+		onClick()
+	}
+}
+
 // iconButton renders a fixed-size icon-only button with a tooltip and an
 // accessible name (the label is never drawn; see the help text for the same
 // rule). It reports disabled state by dimming and refusing the press.
@@ -2595,17 +2906,27 @@ func (a *app) mcpIndicator(c *ui.Context, tk *theme.Tokens) {
 		label = a.tr("ui.mcp.on", a.mcp.url)
 		color = tk.Success
 	}
-	ui.Box(c).Size(8, 8).Radius(4).Background(color).Label(label).Tooltip(label)
-	a.iconButton(c, tk, lucide.Copy(), a.tr("ui.mcp.copy"), func() {
-		if a.mcp == nil {
-			return
+	ui.Row(c).Height(32).Padding(0, 4, 0, 10).Gap(6).AlignItems(ui.Center).
+		Radius(tk.BorderRadiusSM).Children(func() {
+		ui.Box(c).Size(8, 8).Radius(4).Background(color).Label(label).Tooltip(label).Shrink(0)
+		ui.Text(c, "MCP").FontSize(12).FontWeight(500).TextColor(tk.TextSecondary).Tooltip(label).SingleLine()
+		copyLabel := a.tr("ui.mcp.copy")
+		cp := ui.ButtonBase(c).Label(copyLabel).Tooltip(copyLabel).Size(26, 26).Center().Shrink(0).
+			Radius(tk.BorderRadiusSM).Cursor(ui.CursorPointer).TextColor(tk.TextTertiary)
+		if !on {
+			cp.TextColor(tk.TextQuaternary).Cursor(ui.CursorDefault).Disabled(true)
+		} else if cp.Hovered() {
+			cp.Background(tk.FillTertiary).TextColor(tk.Text)
 		}
-		if err := mygo.Clipboard.Write(transfer.TextData(a.mcp.url)); err != nil {
-			a.setNoticeErr(err.Error())
-			return
+		cp.Children(func() { ui.Icon(c, lucide.Copy()).FontSize(13) })
+		if on && cp.Clicked() {
+			if err := mygo.Clipboard.Write(transfer.TextData(a.mcp.url)); err != nil {
+				a.setNoticeErr(err.Error())
+				return
+			}
+			a.setNoticeOKKey("notice.mcpCopied")
 		}
-		a.setNoticeOKKey("notice.mcpCopied")
-	}, !on)
+	})
 }
 
 // clickableCard is a selection card that still exposes its inner controls to

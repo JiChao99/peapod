@@ -201,33 +201,38 @@ func (a *app) renderRecentTasks(c *ui.Context, tk *theme.Tokens) {
 		a.fieldLabel(c, tk, a.tr("ui.recent"))
 		for i, rt := range a.recents {
 			rt := rt
+			mode := a.tr("ui.viewMode.desktop")
+			switch rt.Profile.ViewMode {
+			case "mobile":
+				mode = a.tr("ui.viewMode.mobile")
+			case "free":
+				mode = a.tr("ui.viewMode.free")
+			}
+			meta := a.tr("ui.recent.meta", len(rt.Profile.Pages), mode)
+			if len(rt.Profile.Pages) == 1 {
+				meta = a.tr("ui.recent.metaOne", len(rt.Profile.Pages), mode)
+			}
+			// Recent tasks are one compact scan-line each: title, then mode and
+			// page count. The tooltip keeps the full title and first URL so a
+			// truncated long title stays readable on hover.
+			tip := rt.Title
+			if meta != "" {
+				tip += " · " + meta
+			}
+			if len(rt.Profile.Pages) > 0 && rt.Profile.Pages[0].URL != "" {
+				tip += " · " + rt.Profile.Pages[0].URL
+			}
 			card := ui.ButtonBase(c).Key(fmt.Sprintf("recent-%d", i)).Label(rt.Title).
-				AlignSelf(ui.Stretch).Padding(8, 10).Gap(8).AlignItems(ui.Center).
+				AlignSelf(ui.Stretch).MinHeight(34).Padding(7, 10).Gap(8).AlignItems(ui.Center).
 				Radius(tk.BorderRadius).Background(tk.BgContainerSecondary).
-				Border(1, tk.BorderSecondary).Cursor(ui.CursorPointer)
+				Border(1, tk.BorderSecondary).Cursor(ui.CursorPointer).Tooltip(tip)
 			if card.Hovered() {
 				card.Border(1, tk.Primary).Background(tk.PrimaryFillTertiary)
 			}
 			card.Children(func() {
-				ui.Icon(c, lucide.History()).FontSize(15).TextColor(tk.TextSecondary).Shrink(0)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, rt.Title).FontSize(13).Bold().TextColor(tk.TextHeading).SingleLine()
-					mode := a.tr("ui.viewMode.desktop")
-					switch rt.Profile.ViewMode {
-					case "mobile":
-						mode = a.tr("ui.viewMode.mobile")
-					case "free":
-						mode = a.tr("ui.viewMode.free")
-					}
-					meta := a.tr("ui.recent.meta", len(rt.Profile.Pages), mode)
-					if len(rt.Profile.Pages) == 1 {
-						meta = a.tr("ui.recent.metaOne", len(rt.Profile.Pages), mode)
-					}
-					if len(rt.Profile.Pages) > 0 {
-						meta += " · " + rt.Profile.Pages[0].URL
-					}
-					ui.Text(c, meta).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-				})
+				ui.Icon(c, lucide.History()).FontSize(14).TextColor(tk.TextSecondary).Shrink(0)
+				ui.Text(c, rt.Title).FontSize(13).Bold().TextColor(tk.TextHeading).Shrink(0).MaxWidth(140).SingleLine()
+				ui.Text(c, "· "+meta).FontSize(11).TextColor(tk.TextTertiary).Grow(1).MinWidth(0).SingleLine()
 				ui.Icon(c, lucide.ChevronRight()).FontSize(14).TextColor(tk.TextTertiary).Shrink(0)
 			})
 			if card.Clicked() {

@@ -83,7 +83,11 @@ func (a *app) notifyMCPNavigationWarning(warning navigationWarning) {
 	if warning.Host == "" {
 		return
 	}
-	a.setNoticeWarnKey("notice.mcpPrivateNavigation", warning.Host)
+	// The warning is advisory — access is still allowed — so surface it as a
+	// transient info toast (five seconds, info glyph) rather than a persistent
+	// yellow alert covering the stage. MCP results and peapod_status still
+	// carry the structured warning.
+	a.setNoticeKey("info", "notice.mcpPrivateNavigation", warning.Host)
 }
 
 func (a *app) navigationWarningsForPageLocked(raw string) []navigationWarning {

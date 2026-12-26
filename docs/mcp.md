@@ -49,9 +49,7 @@ Each warning has this shape:
 { "url": "http://127.0.0.1:8099/", "host": "127.0.0.1", "reason": "loopback", "message": "MCP navigation targets a local or private address; access is still allowed." }
 ```
 
-The native panel shows the same warning without blocking the running task:
-
-![MCP local navigation warning in the native panel](images/mcp-private-navigation-warning.png)
+The native panel surfaces the same advisory as a five-second info toast at the bottom-left of the stage, without blocking the running task. The structured warning remains in MCP results and `peapod_status`.
 
 In **Settings → MCP**, turn warnings off or add an exact-host/IP allowlist (separated by commas, semicolons, spaces or newlines). Entries are case-insensitive; IPv6 literals may use brackets. Wildcards, CIDR ranges and URLs are ignored. An allowlisted destination simply omits the warning: access is unchanged either way. Saving the policy refreshes warnings on existing pages. Peapod does not resolve DNS, so hostnames are not classified by their resolved addresses.
 
